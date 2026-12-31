@@ -4,3 +4,6 @@ docs/*.mp4
 windows/bin/
 windows/obj/
 windows/out/
+Packs/
+*.cursorpack
+*.cursorpack.zip

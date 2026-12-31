@@ -31,6 +31,31 @@ sealed class Follower
     double velocity, scrollIdle = 9, dirX, runX, runStart, clock, cooldown, nextStretch = 14;
     float wanted = -2.3f; bool dragging;
     readonly List<(double at, double speed)> reversals = new List<(double, double)>();
+    public CharacterPack pack;
+    int characterId;
+    public int CharacterId
+    {
+        get => characterId;
+        set
+        {
+            if (characterId == value) return;
+            characterId = value; tapAt = null; anim.activeVoice = null;
+            if (anim.act == Act.meow) anim.play(Act.idle);
+        }
+    }
+    PackVoiceMode packVoice;
+    public PackVoiceMode PackVoice
+    {
+        get => packVoice;
+        set
+        {
+            if (Equals(packVoice, value)) return;
+            packVoice = value; tapAt = null;
+            if (value == null) anim.activeVoice = null;
+        }
+    }
+    bool IsPack => packVoice != null && pack != null && characterId > 0;
+    (P2 p, double t)? tapAt;
 
     public void step(double dt, MouseSample m)
     {
@@ -66,9 +91,12 @@ sealed class Follower
         {
             trail = new P2(m.p.x - px / leash * reachLeash, m.p.y - py / leash * reachLeash);
             wanted = (float)Math.Atan2(py / 0.62, px);
+            if (IsPack) wanted = wrapAngle(wanted - 0.42f * cos(wanted));
         }
         // Settle facing the viewer, so the body never hides what the pointer is on for long.
-        else if (idle > 0.35 && !m.left && act != Act.fall && act != Act.purr) wanted = cos(wanted) <= 0 ? -2.35f : -0.8f;
+        else if (idle > 0.35 && !m.left && act != Act.fall && act != Act.purr)
+            wanted = IsPack ? (cos(wanted) <= 0 ? -1.9f : -1.24f) : (cos(wanted) <= 0 ? -2.35f : -0.8f);
+        if (IsPack && act == Act.meow && !anim.finished) wanted = -PI / 2f;
         bool locked = (act == Act.fall || act == Act.purr) && !anim.finished;
         if (!locked)
         {
@@ -98,6 +126,7 @@ sealed class Follower
         anim.held = m.left || m.right || m.other;
         if (m.leftClicks > 0) downAt = m.p;
         if (!m.left) { downAt = null; dragging = false; } else if (downAt is P2 d && hypot(m.p.x - d.x, m.p.y - d.y) > 6) dragging = true;
+        if (dragging || m.rightClicks > 0 || m.otherClicks > 0 || m.scroll != 0 || m.typed) tapAt = null;
         scrollIdle = m.scroll != 0 ? 0 : scrollIdle + dt;
         bool moving = unit > 26 || err > 9 * k;
         void Hit(Act a) { anim.play(a, true); cue = a; }
@@ -106,16 +135,29 @@ sealed class Follower
             if (s == Act.fall) { anim.heading = cos(anim.heading) <= 0 ? -2.75f : -0.4f; wanted = anim.heading; }
             Hit(s);
         }
-        else if (m.leftClicks > 0) Hit(Act.leftPaw);
+        else if (m.leftClicks > 0)
+        {
+            Act action = Act.leftPaw;
+            if (IsPack)
+            {
+                double dblSecs = System.Windows.Forms.SystemInformation.DoubleClickTime / 1000.0;
+                if (tapAt.HasValue && clock - tapAt.Value.t <= dblSecs && hypot(tapAt.Value.p.x - m.p.x, tapAt.Value.p.y - m.p.y) <= 5) action = Act.meow;
+                if (m.leftClicks > 1) action = Act.meow;
+                if (action == Act.meow) anim.activeVoice = packVoice.Pick(characterId, pack);
+                tapAt = action == Act.meow ? ((P2, double)?)null : (m.p, clock);
+            }
+            else tapAt = null;
+            Hit(action);
+        }
         else if (m.rightClicks > 0) Hit(Act.rightPaw);
         else if (m.otherClicks > 0) Hit(Act.bothPaws);
         else if (dragging) anim.play(Act.drag);
-        else if (m.volume is float v)
+        else if (!IsPack && m.volume is float v)
         {
             anim.loudness = v; bool again = act == Act.meow; Hit(Act.meow);
             if (again) anim.step(0.13f);        // already talking: skip the pop-in
         }
-        else if (act.Duration() != null && !anim.finished && !(moving && (act == Act.stretch || act == Act.wake) && dist > 70 * k)) { }
+        else if (anim.Duration != null && !anim.finished && !(moving && (act == Act.stretch || act == Act.wake) && dist > 70 * k)) { }
         else if (scrollIdle < 0.32 && (Math.Abs(m.scroll) > 0 || act == Act.roll)) { if (act != Act.roll) cue = Act.roll; anim.play(Act.roll); }
         else if (moving)
         {
@@ -137,5 +179,5 @@ sealed class Follower
         if (m.scroll != 0) anim.rollSpeed = clamp((float)Math.Abs(m.scroll) * 1.1f + 4, 4, 16) * (m.scroll > 0 ? -1 : 1);
         anim.step((float)dt);
     }
-    public void jump(P2 p) { pos = p; last = p; trail = null; }
+    public void jump(P2 p) { pos = p; last = p; trail = null; tapAt = null; }
 }

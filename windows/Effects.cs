@@ -35,7 +35,7 @@ static class Effects
     static Color Fade(Color c, double k) => Color.FromArgb((int)(c.A * Math.Max(0, Math.Min(1, k))), c);
     static Color Grey(double w, double k) => Fade(Color.FromArgb((int)(w * 255), (int)(w * 255), (int)(w * 255)), k);
 
-    public static void Draw(Graphics g, Animator a, RigFrame f, Style s, bool bones = false)
+    public static void Draw(Graphics g, Animator a, RigFrame f, Style s, bool bones = false, CharacterPack pack = null)
     {
         float t = a.t, hx = f.head.x, hy = f.head.y, top = f.earTop.y; var accent = Style.Rgb(s.accent);
         if (a.toyShow > 0.02f) Toys.Draw(g, a);
@@ -61,15 +61,45 @@ static class Effects
                 break;
             case Act.meow:
             {
-                float pop = Math.Min(1, t / 0.13f), fade = Math.Max(0, (t - 0.88f) / 0.22f), size = (0.62f + 0.5f * a.loudness) * (pop < 1 ? pop * 1.12f : 1) * (1 - fade * 0.35f), al = 1 - fade;
+                if (a.activeVoice != null && a.activeVoice.Paired && pack != null && pack.ById.TryGetValue(s.CharacterId, out var speaker))
+                {
+                    if (!a.activeVoice.Speaking(s.CharacterId, a.t)) break;
+                    float ly = Math.Min(top + 21, Rig.CanvasH - 16);
+                    var tint = Style.Rgb(speaker.Color);
+                    var dark = Color.FromArgb((int)(tint.R * 0.73), (int)(tint.G * 0.73), (int)(tint.B * 0.73));
+                    using (var pill = PillPath(hx - 22, ly - 12, 44, 24, 12))
+                    using (var fill = new SolidBrush(White))
+                    using (var rim = new Pen(tint, 2f))
+                    using (var bar = Round(dark, 3f))
+                    {
+                        g.FillPath(fill, pill);
+                        g.DrawPath(rim, pill);
+                        float level = a.activeVoice.Tile(a.t) == 5 ? 0.5f : 1f;
+                        for (int i = -2; i <= 2; i++)
+                        {
+                            float bh = 1f + level * (3 - Math.Abs(i)) * (1.4f + 0.8f * Sin(t * 26 + i));
+                            float bx = hx + i * 6f;
+                            g.DrawLine(bar, bx, ly - bh, bx, ly + bh);
+                        }
+                    }
+                    break;
+                }
+                string phrase = s.SaysFor(pack);
+                if (a.activeVoice != null && s.word == Style.DefaultPackCheer && !string.IsNullOrEmpty(a.activeVoice.Caption))
+                    phrase = a.activeVoice.Caption;
+                float end = a.Duration ?? 1.1f;
+                float pop = Math.Min(1, t / 0.13f), fade = Math.Min(1, Math.Max(0, (t - end + 0.22f) / 0.22f));
+                float desired = (0.62f + 0.5f * a.loudness) * (pop < 1 ? pop * 1.12f : 1) * (1 - fade * 0.35f), al = 1 - fade;
+                float w = Math.Max(60, Width(phrase, 23) + 28);
+                float size = Math.Min(desired, (Rig.CanvasW - 14) / w);
                 if (size <= 0.05f) break;
-                float left = Math.Cos(a.heading) > 0.2 ? 1 : -1, w = Math.Max(60, Width(s.Says, 23) + 28), half = w / 2 * size;
+                float left = Math.Cos(a.heading) > 0.2 ? 1 : -1, half = w / 2 * size;
                 float x = Math.Min(Math.Max(hx + left * 26, half + 4), Rig.CanvasW - half - 4), y = Math.Min(top + 24, Rig.CanvasH - 21);
                 var st = g.Save(); g.TranslateTransform(x, y); g.ScaleTransform(size, size);
                 foreach (var (dx, dy, r) in new[] { (-left * 14, -24f, 4.2f), (-left * 18, -32f, 2.6f) }) Oval(g, new RectangleF(dx - r, dy - r * 0.85f, 2 * r, 1.7f * r), 2, al);
                 g.RotateTransform((Sin(t * 18) * 0.02f + 0.02f) * 57.3f);
                 Oval(g, new RectangleF(-w / 2, -17, w, 34), 3, al);
-                Text(g, s.Says, 0, 0, 23, Grey(0.04, al), null, 0.03f); g.Restore(st);
+                Text(g, phrase, 0, 0, 23, Grey(0.04, al), null, 0.03f); g.Restore(st);
                 break;
             }
             case Act.purr:
@@ -105,6 +135,13 @@ static class Effects
     }
 
     static Pen Round(Color c, float w) => new Pen(c, w) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+    static GraphicsPath PillPath(float x, float y, float w, float h, float r)
+    {
+        var p = new GraphicsPath(); float d = Math.Min(w, Math.Min(h, r * 2));
+        p.AddArc(x, y, d, d, 180, 90); p.AddArc(x + w - d, y, d, d, 270, 90);
+        p.AddArc(x + w - d, y + h - d, d, d, 0, 90); p.AddArc(x, y + h - d, d, d, 90, 90);
+        p.CloseFigure(); return p;
+    }
     static void Line(Graphics g, PointF[] p, Color c, float w, Color? halo)
     {
         if (halo is Color h) using (var q = Round(h, w + 2.4f)) g.DrawLines(q, p);

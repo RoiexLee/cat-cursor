@@ -5,7 +5,7 @@ using System.Linq;
 using System.Reflection;
 
 // Member names match the Mac app's styles.json, so styles can be shared between the two.
-enum Animal { cat, fox, bunny, bear, dog, picture }
+enum Animal { cat, fox, bunny, bear, dog, picture, pack }
 enum Pattern { solid, tabby, tuxedo, patches, points, spots }
 enum Accessory { none, collar, bow, santa }
 
@@ -26,11 +26,15 @@ sealed class Style
     public string accessoryColor = "D8392F";
     public float chub = 1, head = 1, ears = 1, tail = 1, fluff = 1;
     public string word = "MEOW!", emoji = "\U0001F438", imageFile = null;
+    public int? characterId = null;
+    public string expression = null;
 
-    public static string[] AnimalLabels => Enum.GetNames(typeof(Animal)).Select(n => Lang.L("animal." + n)).ToArray();
+    public const string DefaultPackCheer = "Yay!";
+    public static readonly Animal[] EditableAnimals = { Animal.cat, Animal.fox, Animal.bunny, Animal.bear, Animal.dog, Animal.picture };
+    public static string[] AnimalLabels => EditableAnimals.Select(n => Lang.L("animal." + n)).ToArray();
     public static string[] PatternLabels => Enum.GetNames(typeof(Pattern)).Select(n => Lang.L("pattern." + n)).ToArray();
     public static string[] AccessoryLabels => Enum.GetNames(typeof(Accessory)).Select(n => Lang.L("wear." + n)).ToArray();
-    public static string Word(Animal a) => new[] { "MEOW!", "YIP!", "SQUEAK!", "ROAR!", "WOOF!", "HEY!" }[(int)a];
+    public static string Word(Animal a) => new[] { "MEOW!", "YIP!", "SQUEAK!", "ROAR!", "WOOF!", "HEY!", DefaultPackCheer }[(int)a];
 
     public static readonly Style[] Builtins = {
         new Style { id = "midnight" },
@@ -46,11 +50,72 @@ sealed class Style
         new Style { id = "santa", name = "Santa Paws", accessory = Accessory.santa },
         new Style { id = "frog", name = "Emoji", animal = Animal.picture, word = "RIBBIT!" },
     };
+
+    public bool IsPack => animal == Animal.pack && characterId is int n && n > 0;
+    public int CharacterId => characterId ?? 0;
+    public string CharacterSlot => "pack-" + CharacterId;
+    public PackExpression PackExpr => PackExpressions.Parse(expression);
+    public bool IsPackSlot => IsPack && id == CharacterSlot;
+    public bool IsFeatured(CharacterPack pack) => IsPack && pack != null && CharacterId == pack.Featured;
+
+    public static Style ForPack(PackCharacter c, CharacterPack pack)
+    {
+        bool featured = pack != null && c.Id == pack.Featured;
+        string cheer = featured && pack.Cheer.TryGetValue("en", out var en) && !string.IsNullOrEmpty(en) ? en : DefaultPackCheer;
+        return new Style
+        {
+            id = "pack-" + c.Id,
+            name = c.English,
+            animal = Animal.pack,
+            characterId = c.Id,
+            fur = c.Fur ?? c.Color,
+            fur2 = c.Fur2 ?? c.Color,
+            outline = "FFF8F5",
+            outlineWidth = 1.45f,
+            accent = c.Accent ?? c.Color,
+            word = cheer
+        };
+    }
+
+    public string TitleFor(CharacterPack pack)
+    {
+        if (IsPack && IsPackSlot && pack != null && pack.ById.TryGetValue(CharacterId, out var c))
+            return name == c.English ? c.Name : name;
+        return Title;
+    }
+
+    public string SaysFor(CharacterPack pack)
+    {
+        if (IsPack && pack != null)
+        {
+            if (IsFeatured(pack))
+            {
+                pack.Cheer.TryGetValue("en", out var en);
+                pack.Cheer.TryGetValue("ja", out var ja);
+                if (word == en || word == ja) return CharacterPack.Localized(pack.Cheer) ?? word;
+            }
+            else if (word == DefaultPackCheer) return Lang.L("sekai.cheer");
+        }
+        return Says;
+    }
+
+    public string MoveLabel(Act a, CharacterPack pack)
+    {
+        if (!IsPack) return a.Label();
+        if (a == Act.meow) return IsFeatured(pack) ? (CharacterPack.Localized(pack.Cheer) ?? Lang.L("sekai.cheer")) : Lang.L("sekai.cheer");
+        switch (a)
+        {
+            case Act.leftPaw: case Act.rightPaw: case Act.bothPaws: case Act.purr: case Act.roll: case Act.fall:
+                return Lang.L("pack." + a);
+            default: return a.Label();
+        }
+    }
+
     /// What people read. A style is saved with its English words, and words somebody typed are never translated.
     public string Title { get { var b = Builtins.FirstOrDefault(x => x.id == id); return b != null && b.name == name ? Lang.L("style." + id) : name; } }
     public string Says => Words.TryGetValue(word ?? "", out var k) ? Lang.L("word." + k) : word;
     static readonly Dictionary<string, string> Words = new Dictionary<string, string> { ["MEOW!"] = "meow", ["YIP!"] = "yip", ["SQUEAK!"] = "squeak", ["ROAR!"] = "roar", ["WOOF!"] = "woof", ["HEY!"] = "hey", ["RIBBIT!"] = "ribbit", ["ZAP!"] = "zap", ["FWOOSH!"] = "fwoosh", ["BRRR!"] = "brrr", ["BOOM!"] = "boom", ["POOF!"] = "poof", ["TA-DA!"] = "tada" };
-    public bool IsBuiltin => Builtins.Any(b => b.id == id);
+    public bool IsBuiltin => IsPackSlot || Builtins.Any(b => b.id == id);
     public Style Copy() => (Style)MemberwiseClone();
 
     static readonly FieldInfo[] Fields = typeof(Style).GetFields(BindingFlags.Public | BindingFlags.Instance);
@@ -74,9 +139,15 @@ sealed class Style
         foreach (var f in Fields)
         {
             if (!d.TryGetValue(f.Name, out var v) || v == null) continue;
-            if (f.FieldType.IsEnum) { var e = Enum.Parse(f.FieldType, Convert.ToString(v)); if (Enum.IsDefined(f.FieldType, e)) f.SetValue(s, e); }
-            else if (f.FieldType == typeof(float)) { var x = Convert.ToSingle(v); if (!float.IsNaN(x) && !float.IsInfinity(x)) f.SetValue(s, x); }
-            else f.SetValue(s, Convert.ChangeType(v, f.FieldType));
+            var target = Nullable.GetUnderlyingType(f.FieldType) ?? f.FieldType;
+            if (target.IsEnum)
+            {
+                string raw = Convert.ToString(v);
+                if (raw == "emu") raw = "pack";
+                try { var e = Enum.Parse(target, raw); if (Enum.IsDefined(target, e)) f.SetValue(s, e); } catch (ArgumentException) { }
+            }
+            else if (target == typeof(float)) { var x = Convert.ToSingle(v); if (!float.IsNaN(x) && !float.IsInfinity(x)) f.SetValue(s, x); }
+            else f.SetValue(s, Convert.ChangeType(v, target));
         }
         return s;
     }

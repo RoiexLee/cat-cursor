@@ -54,11 +54,13 @@ sealed class Studio : Window
   </Style>
 </ResourceDictionary>");
 
-    readonly Model model; readonly Animator anim = new Animator(); Act act = Act.idle; bool bones, filling; int tab;
+    readonly Model model; readonly Animator anim = new Animator(); readonly PackViewState packState = new PackViewState(); Act act = Act.idle; bool bones, filling; int tab, lastPackChar;
+    readonly Grid rootGrid = new Grid(); readonly Canvas stageCanvas; readonly Ellipse floorShadow;
     readonly Image stage = new Image { Stretch = Stretch.Fill }, badge = new Image { Width = 36, Height = 36, VerticalAlignment = VerticalAlignment.Center };
     readonly StackPanel side = new StackPanel { Margin = new Thickness(14) }, gallery = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(20, 0, 20, 14) };
     readonly ScrollViewer shelf = new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled }, panel = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-    readonly PlaySwitch power; readonly Button bone, delete; readonly Button[] tabs = new Button[Tabs.Length]; readonly Border card; readonly Popup talk = new Popup { StaysOpen = false, AllowsTransparency = true, PopupAnimation = PopupAnimation.Fade, Placement = PlacementMode.Bottom }; DateTime hushed; readonly List<Button> looks = new List<Button>();
+    readonly PlaySwitch power; readonly Button bone, delete, resetPack, packBtn; readonly Button[] tabs = new Button[Tabs.Length]; readonly Border card; readonly Popup talk = new Popup { StaysOpen = false, AllowsTransparency = true, PopupAnimation = PopupAnimation.Fade, Placement = PlacementMode.Bottom }; DateTime hushed; readonly List<Button> looks = new List<Button>();
+    PackRosterOverlay rosterOverlay;
     static readonly string[,] Names = { { "edit.coat", "coat" }, { "edit.face", "pupilSize" }, { "edit.shape", "ears" }, { "edit.extras", "extras" }, { "edit.sticker", "edge" }, { "tab.cursor", "size" } }; static readonly int[] Tabs = { 0, 1, 2, 3, 4, 5 };
     readonly Dictionary<Act, Button> moves = new Dictionary<Act, Button>();
     WriteableBitmap frame; Surface canvas; TimeSpan last; string shown = "", listed = "", form = ""; Button globe; readonly DispatcherTimer sign = new DispatcherTimer { Interval = TimeSpan.FromSeconds(0.3) }; readonly TextBlock turn; readonly List<Button> pills = new List<Button>(); readonly List<Action> words = new List<Action>();
@@ -78,12 +80,18 @@ sealed class Studio : Window
             var b = Bare(new Border { Width = 36, Height = 28, CornerRadius = new CornerRadius(14), Child = k == "yarn" ? new Pic(22, 22, (g, z) => Toy.Ball(g, 11, 11, 10, "C23A54", 0)) : new Pic(24, 24, (g, z) => Toy.Bit(g, "ears", 24, 0.8, model.Current)) }, () => { model.Dress(k); form = ""; Refresh(); });
             b.Tag = k; looks.Add(b); pair.Children.Add(b); words.Add(() => b.ToolTip = L("look.title") + ": " + L("look." + k));
         }
-        var both = new Border { CornerRadius = new CornerRadius(16), Background = Toy.B("000000", 0.08), Child = pair, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 14, 0) }; DockPanel.SetDock(both, Dock.Right); head.Children.Add(both); head.Children.Add(badge);
-        head.Children.Add(new TextBlock { Text = "Cat Cursor", FontSize = 17, FontWeight = FontWeights.Bold, Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center });
+        var both = new Border { CornerRadius = new CornerRadius(16), Background = Toy.B("000000", 0.08), Child = pair, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 14, 0) }; DockPanel.SetDock(both, Dock.Right); head.Children.Add(both);
+        DockPanel.SetDock(badge, Dock.Left); head.Children.Add(badge);
+        var brand = new TextBlock { Text = "Cat Cursor", FontSize = 17, FontWeight = FontWeights.Bold, Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        DockPanel.SetDock(brand, Dock.Left); head.Children.Add(brand);
+        packBtn = PackHeaderButton.Create(model, () => OpenRoster(true), btn => { var menu = PackActions.BuildMenu(this, model, Refresh); menu.PlacementTarget = btn; menu.IsOpen = true; });
+        packBtn.HorizontalAlignment = HorizontalAlignment.Center;
+        head.Children.Add(packBtn);
 
         // The big preview
         var view = new Canvas { Width = 436, Height = 326, ClipToBounds = true, Background = Brushes.Transparent, Cursor = System.Windows.Input.Cursors.SizeWE, HorizontalAlignment = HorizontalAlignment.Center };
-        var floor = new Ellipse { Width = 300, Height = 126, Fill = new SolidColorBrush(Color.FromArgb(14, 0, 0, 0)) }; Canvas.SetLeft(floor, 68); Canvas.SetTop(floor, 174); view.Children.Add(floor);
+        stageCanvas = view;
+        var floor = new Ellipse { Width = 300, Height = 126, Fill = new SolidColorBrush(Color.FromArgb(14, 0, 0, 0)) }; floorShadow = floor; Canvas.SetLeft(floor, 68); Canvas.SetTop(floor, 174); view.Children.Add(floor);
         stage.Width = 436; stage.Height = 400; Canvas.SetTop(stage, -57); view.Children.Add(stage);
         double grab = 0; view.MouseLeftButtonDown += (o, e) => { grab = e.GetPosition(view).X; view.CaptureMouse(); }; view.MouseLeftButtonUp += (o, e) => view.ReleaseMouseCapture();
         view.MouseMove += (o, e) => { if (!view.IsMouseCaptured) return; double x = e.GetPosition(view).X; anim.heading = M.wrapAngle(anim.heading + (float)(x - grab) * 0.014f); grab = x; };
@@ -92,7 +100,7 @@ sealed class Studio : Window
         turn = new TextBlock { FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) }; words.Add(() => turn.Text = L("stage.turn")); corner.Children.Add(turn); corner.Children.Add(bone);
         var top = new Grid { Height = 326 }; top.Children.Add(view); top.Children.Add(corner);
         var wrap = new Rows { Margin = new Thickness(0, 12, 0, 0) };
-        foreach (Act a in Enum.GetValues(typeof(Act))) { var b = Pill("move." + a, () => { Play(a); model.Sound(a); }); b.Margin = new Thickness(3); moves[a] = b; wrap.Children.Add(b); }
+        foreach (Act a in Enum.GetValues(typeof(Act))) { Act actCopy = a; var b = Pill("move." + a, () => Preview(actCopy)); b.Margin = new Thickness(3); moves[a] = b; wrap.Children.Add(b); }
         var left = new StackPanel(); left.Children.Add(top); left.Children.Add(wrap);
 
         // Style and cursor settings
@@ -107,17 +115,21 @@ sealed class Studio : Window
 
         // The shelf of styles
         delete = Pill("gallery.delete", AskDelete);
+        resetPack = Pill("pack.reset", () => model.ResetPackStyle());
         var bar = new DockPanel { Margin = new Thickness(20, 12, 20, 8), LastChildFill = false };
         var styles = new TextBlock { FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center }; words.Add(() => styles.Text = L("gallery.title")); bar.Children.Add(styles);
-        foreach (var b in new[] { delete, Pill("gallery.copy", model.Duplicate), Pill("gallery.surprise", () => model.Add(Skin.Surprise())) }) { b.Margin = new Thickness(8, 0, 0, 0); DockPanel.SetDock(b, Dock.Right); bar.Children.Add(b); }
+        foreach (var b in new[] { delete, Pill("gallery.copy", model.Duplicate), resetPack, Pill("gallery.surprise", () => model.Add(Skin.Surprise())) }) { b.Margin = new Thickness(8, 0, 0, 0); DockPanel.SetDock(b, Dock.Right); bar.Children.Add(b); }
         shelf.Content = gallery; shelf.PreviewMouseWheel += (o, e) => { shelf.ScrollToHorizontalOffset(shelf.HorizontalOffset - e.Delta); e.Handled = true; };
         var foot = new StackPanel(); foot.Children.Add(bar); foot.Children.Add(shelf);
 
-        var all = new DockPanel(); DockPanel.SetDock(head, Dock.Top); DockPanel.SetDock(foot, Dock.Bottom); all.Children.Add(head); all.Children.Add(foot); all.Children.Add(mid); Content = all;
-        sign.Tick += (o, e) => { sign.Stop(); Icon = Source(Still.AppIcon(model.Current, 128)); };       // the taskbar icon follows once things settle
+        var all = new DockPanel(); DockPanel.SetDock(head, Dock.Top); DockPanel.SetDock(foot, Dock.Bottom); all.Children.Add(head); all.Children.Add(foot); all.Children.Add(mid);
+        rootGrid.Children.Add(all); Content = rootGrid;
+        if (model.Current.IsPack) anim.heading = -1.78f;
+        lastPackChar = model.Current.CharacterId;
+        sign.Tick += (o, e) => { sign.Stop(); Icon = Source(Still.AppIcon(model.Current, 128, model.Pack)); };       // the taskbar icon follows once things settle
         Speak(); Play(Act.idle); Tab(tab); Refresh();
         model.Changed += Refresh; model.Toggled += Refresh; model.Spoke += Speak; CompositionTarget.Rendering += Tick;
-        Closed += (o, e) => { model.Changed -= Refresh; model.Toggled -= Refresh; model.Spoke -= Speak; CompositionTarget.Rendering -= Tick; sign.Stop(); talk.IsOpen = false; canvas?.Dispose(); model.Save(); };
+        Closed += (o, e) => { model.Changed -= Refresh; model.Toggled -= Refresh; model.Spoke -= Speak; CompositionTarget.Rendering -= Tick; sign.Stop(); talk.IsOpen = false; Sounds.CancelVoice(anim); packState.Dispose(); canvas?.Dispose(); model.Save(); };
     }
 
     static string L(string key, params string[] fill) => Lang.L(key, fill);
@@ -180,6 +192,30 @@ sealed class Studio : Window
         Try(() => { System.IO.File.WriteAllText(d.FileName, Lang.Template()); System.Diagnostics.Process.Start("explorer.exe", "/select,\"" + d.FileName + "\""); Tell(L("language.created")); });
     }
     void Play(Act a) { act = a; Colours(); if (a == Act.play) anim.toys = Toys.Read(model.set.toy); anim.play(a, true); }
+    void Preview(Act a)
+    {
+        if (a != Act.meow && anim.act == Act.meow) Sounds.CancelVoice(anim);
+        if (a == Act.meow && model.Current.IsPack && model.Pack != null)
+            anim.activeVoice = model.ActiveVoice?.Pick(model.Current.CharacterId, model.Pack);
+        else if (a != Act.meow) anim.activeVoice = null;
+        Play(a);
+        model.Sound(a, anim);
+    }
+    public void OpenRoster(bool open)
+    {
+        if (open && model.Pack != null)
+        {
+            if (rosterOverlay != null) rootGrid.Children.Remove(rosterOverlay);
+            rosterOverlay = new PackRosterOverlay(this, model, () => OpenRoster(false));
+            rootGrid.Children.Add(rosterOverlay);
+        }
+        else if (rosterOverlay != null)
+        {
+            rootGrid.Children.Remove(rosterOverlay);
+            rosterOverlay = null;
+        }
+    }
+    public bool RosterOpen => rosterOverlay != null;
     /// The chosen design colours the whole window.
     void Colours()
     {
@@ -193,10 +229,11 @@ sealed class Studio : Window
         var now = ((RenderingEventArgs)e).RenderingTime; if (now == last || WindowState == WindowState.Minimized) return;
         float dt = last == TimeSpan.Zero ? 1 / 60f : M.clamp((float)(now - last).TotalSeconds, 0.001f, 0.05f); last = now;
         anim.gait = act == Act.run ? 2.7f : 1.5f; anim.step(dt);
-        if (act.Duration() != null && anim.finished) Play(Act.idle);
+        if (!model.Current.IsPack) anim.activeVoice = null;
+        if (anim.Duration != null && anim.finished) Play(Act.idle);
         double z = 436 / 240.0 * VisualTreeHelper.GetDpi(this).DpiScaleX; int w = (int)(240 * z), h = (int)(220 * z);
         if (canvas == null || canvas.w != w) { canvas?.Dispose(); canvas = new Surface(w, h); frame = new WriteableBitmap(w, h, 96, 96, PixelFormats.Pbgra32, null); stage.Source = frame; }
-        Still.Live(canvas, anim, model.Current, (float)z, 0, 0, bones);
+        Still.Live(canvas, anim, model.Current, (float)z, 0, 0, bones, model.Pack, packState);
         Native.GdiFlush(); frame.WritePixels(new Int32Rect(0, 0, w, h), canvas.bits, w * h * 4, w * 4);
     }
 
@@ -209,29 +246,50 @@ sealed class Studio : Window
             try { var s = BitmapSource.Create(b.Width, b.Height, 96, 96, PixelFormats.Pbgra32, null, d.Scan0, d.Stride * d.Height, d.Stride); s.Freeze(); return s; } finally { b.UnlockBits(d); }
         }
     }
-    public static System.Drawing.Bitmap ThumbPicture(Style s, int px) => Still.Image(s, heading: -2.2f, scale: px / (s.animal == Animal.picture ? 136f : 142f) + 0.0001f, crop: s.animal == Animal.picture ? new System.Drawing.RectangleF(52, 40, 136, 136) : new System.Drawing.RectangleF(52, 38, 142, 142));
-    static BitmapSource Thumb(Style s)
+    public static System.Drawing.Bitmap ThumbPicture(Style s, int px, CharacterPack pack = null)
     {
-        if (thumbs.TryGetValue(s.Key, out var hit)) return hit;
+        if (s.IsPack && pack != null && pack.ById.ContainsKey(s.CharacterId))
+            return Still.Image(s, heading: -1.75f, scale: px / 134f + 0.0001f, crop: new System.Drawing.RectangleF(53, 46, 134, 134), pack: pack);
+        return Still.Image(s, heading: -2.2f, scale: px / (s.animal == Animal.picture ? 136f : 142f) + 0.0001f, crop: s.animal == Animal.picture ? new System.Drawing.RectangleF(52, 40, 136, 136) : new System.Drawing.RectangleF(52, 38, 142, 142));
+    }
+    BitmapSource Thumb(Style s)
+    {
+        if (s.IsPack && model.Pack != null)
+        {
+            var fast = PackImages.DefaultThumb(s, model.Pack);
+            if (fast != null) return fast;
+        }
+        string key = s.IsPack && model.Pack != null ? model.Pack.Root + "|" + s.Key : s.Key;
+        if (thumbs.TryGetValue(key, out var hit)) return hit;
         if (thumbs.Count > 150) thumbs.Clear();
-        return thumbs[s.Key] = Source(ThumbPicture(s, 144));
+        return thumbs[key] = Source(ThumbPicture(s, 144, model.Pack));
     }
 
     void Refresh()
     {
         var s = model.Current; power.IsChecked = model.set.enabled; power.Words.Text = L(model.set.enabled ? "state.on" : "state.off"); power.Redraw();
+        if (lastPackChar != s.CharacterId) { lastPackChar = s.CharacterId; anim.activeVoice = null; if (s.IsPack) anim.heading = -1.78f; Play(Act.idle); }
+        globe.Content = Hello(s.IsPack ? "♪" : L("word.meow"), Lang.Now.name);
+        PackHeaderButton.Refresh(packBtn, model);
+        foreach (var kv in moves) kv.Value.Content = model.ActionLabel(kv.Key);
+        Canvas.SetTop(floorShadow, s.IsPack ? 194 : 174);
+        Canvas.SetTop(stage, s.IsPack ? -32 : -57);
         foreach (var b in looks) { bool on = (string)b.Tag == "yarn" == Toy.Yarn(model); var f = (Border)b.Content; f.Background = on ? Brushes.White : Brushes.Transparent; f.Child.InvalidateVisual(); AutomationProperties.SetName(b, L("look.title") + ": " + L("look." + b.Tag)); AutomationProperties.SetItemStatus(b, on ? L("state.on") : ""); }
-        delete.Visibility = s.IsBuiltin ? Visibility.Collapsed : Visibility.Visible; bone.IsEnabled = s.animal != Animal.picture;
-        Colours(); string face = s.Key + model.set.look; if (shown != face) { shown = face; badge.Source = Source(Still.Badge(s, 72)); sign.Stop(); sign.Start(); }
-        var list = model.custom.AsEnumerable().Reverse().Concat(Skin.Builtins).ToList(); string now = model.set.look + s.id + string.Join("\n", list.Select(x => x.Key));
+        delete.Visibility = s.IsBuiltin ? Visibility.Collapsed : Visibility.Visible;
+        resetPack.Visibility = s.IsPack && model.Pack != null ? Visibility.Visible : Visibility.Collapsed;
+        if (s.IsPack && model.Pack != null) resetPack.IsEnabled = s.Key != model.PackDefaults(s).Key;
+        bone.IsEnabled = s.animal != Animal.picture;
+        Colours(); string face = (model.Pack?.Root ?? "") + "|" + s.Key + model.set.look; if (shown != face) { shown = face; badge.Source = Source(Still.Badge(s, 72, model.Pack)); sign.Stop(); sign.Start(); }
+        var list = model.Gallery; string now = (model.Pack?.Root ?? "") + model.set.look + s.id + string.Join("\n", list.Select(x => x.Key));
         if (listed != now)
         {
             listed = now; gallery.Children.Clear(); Button on = null;
             foreach (var x in list)
             {
+                string title = x.TitleFor(model.Pack);
                 var c = new StackPanel { Width = 78 }; c.Children.Add(new Image { Source = Thumb(x), Width = 72, Height = 72 });
-                c.Children.Add(new TextBlock { Text = x.Title, FontSize = 11.5, TextAlignment = TextAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, FontWeight = x.id == s.id ? FontWeights.Bold : FontWeights.Normal, Foreground = x.id == s.id ? Ink : Dark });
-                var b = new Button { Content = c, Style = (System.Windows.Style)Look["tile"], Margin = new Thickness(0, 0, 8, 0), Background = x.id == s.id ? Gold : Card }; AutomationProperties.SetName(b, x.Title);
+                c.Children.Add(new TextBlock { Text = title, FontSize = 11.5, TextAlignment = TextAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, FontWeight = x.id == s.id ? FontWeights.Bold : FontWeights.Normal, Foreground = x.id == s.id ? Ink : Dark });
+                var b = new Button { Content = c, Style = (System.Windows.Style)Look["tile"], Margin = new Thickness(0, 0, 8, 0), Background = x.id == s.id ? Gold : Card }; AutomationProperties.SetName(b, title);
                 string id = x.id; b.Click += (o, e) => model.Select(id); gallery.Children.Add(b); if (x.id == s.id) on = b;
             }
             on?.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => { if (on.IsDescendantOf(shelf)) on.BringIntoView(); }));
@@ -241,7 +299,7 @@ sealed class Studio : Window
     void AskDelete()
     {
         var s = model.Current;
-        if (System.Windows.MessageBox.Show(this, L("delete.ask", "name", s.Title) + " " + L("delete.warning"), L("delete.title"), MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel) == MessageBoxResult.OK) model.Remove(s);
+        if (System.Windows.MessageBox.Show(this, L("delete.ask", "name", s.TitleFor(model.Pack)) + " " + L("delete.warning"), L("delete.title"), MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel) == MessageBoxResult.OK) model.Remove(s);
     }
 
     // ---- the form on the right. It is only rebuilt when different rows are needed, so typing keeps its place.
@@ -249,14 +307,28 @@ sealed class Studio : Window
     void Fill()
     {
         var s = model.Current;
-        bool pic = s.animal == Animal.picture; int open = pic && tab > 0 && tab < 4 ? 0 : tab; card.Background = Toy.B(Toy.Card(model));
-        for (int i = 0; i < tabs.Length; i++) { var b = (Border)tabs[i].Content; b.Background = Toy.B(i == open ? Toy.Accent(model) : Toy.Card(model)); b.Child.InvalidateVisual(); tabs[i].Visibility = pic && i > 0 && i < 4 ? Visibility.Collapsed : Visibility.Visible; AutomationProperties.SetName(tabs[i], L(Names[i, 0])); AutomationProperties.SetItemStatus(tabs[i], i == open ? L("state.on") : ""); }
-        string need = open == 5 ? "cursor " + model.set.look : $"{open} {model.set.look} {s.animal} {s.pattern == Pattern.solid} {s.accessory == Accessory.none}";
+        bool pic = s.animal == Animal.picture, isPack = s.IsPack && model.Pack != null;
+        int open = isPack ? (tab == 5 ? 5 : 0) : (pic && tab > 0 && tab < 4 ? 0 : tab);
+        card.Background = Toy.B(Toy.Card(model));
+        for (int i = 0; i < tabs.Length; i++)
+        {
+            var b = (Border)tabs[i].Content; b.Background = Toy.B(i == open ? Toy.Accent(model) : Toy.Card(model)); b.Child.InvalidateVisual();
+            bool hide = (isPack && i > 0 && i < 5) || (pic && i > 0 && i < 4);
+            tabs[i].Visibility = hide ? Visibility.Collapsed : Visibility.Visible;
+            string tabLabel = isPack && i == 0 ? L("tab.style") : L(Names[i, 0]);
+            AutomationProperties.SetName(tabs[i], tabLabel); AutomationProperties.SetItemStatus(tabs[i], i == open ? L("state.on") : "");
+        }
+        string voiceKey = isPack ? $"{s.CharacterId}:{model.ActiveVoice?.RawValue}:{model.VoiceEnabled}" : "";
+        string need = open == 5 ? $"cursor {model.set.look} {isPack} {s.IsFeatured(model.Pack)}" :
+            isPack ? $"pack {model.set.look} {model.Pack.Root} {voiceKey}" :
+            $"{open} {model.set.look} {s.animal} {s.pattern == Pattern.solid} {s.accessory == Accessory.none}";
         if (need != form)
         {
             string was = Keyboard.FocusedElement is FrameworkElement k && side.IsAncestorOf(k) ? AutomationProperties.GetName(k) : ""; form = need; side.Children.Clear(); updates.Clear();
-            side.Children.Add(new TextBlock { Text = L(Names[open, 0]), FontSize = 15, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 10) });
-            if (open == 5) CursorForm(); else StyleForm(s, open);
+            side.Children.Add(new TextBlock { Text = isPack && open == 0 ? L("tab.style") : L(Names[open, 0]), FontSize = 15, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 10) });
+            if (open == 5) CursorForm();
+            else if (isPack) PackStyleForm(s);
+            else StyleForm(s, open);
             if (was != "") Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => Inside(side).FirstOrDefault(x => x.Focusable && AutomationProperties.GetName(x) == was)?.Focus()));
         }
         filling = true; foreach (var u in updates) u(s); filling = false;
@@ -318,6 +390,22 @@ sealed class Studio : Window
         updates.Add(s => { b.IsChecked = get(); b.Redraw(); }); side.Children.Add(b); return b;
     }
 
+    void PackStyleForm(Style s)
+    {
+        PackPanel.AddExpressionTiles(side, model, updates);
+        PackPanel.AddVoiceControls(side, model, s.CharacterId, () => Preview(Act.meow), () => filling);
+        Words(L("edit.name"), x => x.TitleFor(model.Pack), (x, v) => { if (v != x.TitleFor(model.Pack)) x.name = v; });
+        Slide(L("edit.edgeWidth"), "edge", 0, 2, x => x.outlineWidth, (x, v) => x.outlineWidth = (float)v);
+        Tint(L("edit.edgeColour"), x => x.outline, (x, v) => x.outline = v);
+        if (!s.IsFeatured(model.Pack))
+        {
+            Words(L("edit.says"), x => x.word == Skin.DefaultPackCheer ? "" : x.word, (x, v) => x.word = string.IsNullOrEmpty(v) ? Skin.DefaultPackCheer : v, 10);
+            Note(L("sekai.autoCaption"));
+        }
+        else Words(L("edit.says"), x => x.SaysFor(model.Pack), (x, v) => { if (v != x.SaysFor(model.Pack)) x.word = v; }, 10);
+        Tint(L("edit.hearts"), x => x.accent, (x, v) => x.accent = v);
+    }
+
     void StyleForm(Style s, int open)
     {
         if (open == 0)
@@ -377,12 +465,24 @@ sealed class Studio : Window
         Check(L("cursor.hideArrow"), () => c.hidePointer, v => { c.hidePointer = v; dot.IsEnabled = v; model.SaveSoon(); });
         dot = Check(L("cursor.dot"), () => c.showDot, v => { c.showDot = v; model.SaveSoon(); }); dot.IsEnabled = c.hidePointer;
         Check(L("cursor.typing"), () => c.hideTyping, v => { c.hideTyping = v; model.SaveSoon(); }); Check(L("cursor.naps"), () => c.naps, v => { c.naps = v; model.SaveSoon(); }); Line();
-        Check(L("cursor.sounds"), () => c.sounds, v => { c.sounds = v; vol.IsEnabled = v; model.SaveSoon(); model.Sound(Act.meow); });
-        vol = Level(L("cursor.volume"), "volume", 0.05, 1, () => c.soundVolume, v => { c.soundVolume = v; model.Sound(Act.meow); }); vol.IsEnabled = c.sounds; Line();
+        bool isPack = model.Current.IsPack && model.Pack != null;
+        if (isPack) Check(L("pack.voice"), () => model.VoiceEnabled, v => { model.VoiceEnabled = v; vol.IsEnabled = c.sounds || model.VoiceEnabled; model.Sound(Act.meow); });
+        Check(L("cursor.sounds"), () => c.sounds, v => { c.sounds = v; vol.IsEnabled = c.sounds || model.VoiceEnabled; model.SaveSoon(); model.Sound(isPack ? Act.leftPaw : Act.meow); });
+        vol = Level(L("cursor.volume"), "volume", 0.05, 1, () => c.soundVolume, v => { c.soundVolume = v; model.Sound(model.VoiceEnabled ? Act.meow : Act.leftPaw); }); vol.IsEnabled = c.sounds || model.VoiceEnabled; Line();
         Check(L("cursor.login"), () => model.AtLogin, v => { try { model.AtLogin = v; } catch (Exception e) when (e is UnauthorizedAccessException || e is System.Security.SecurityException) { System.Windows.MessageBox.Show(this, L("cursor.loginRefused", "reason", e.Message), "Cat Cursor"); } Fill(); }); Line();
         Head(L("cursor.reactsTitle"));
-        Note(string.Join("\n", new[] { "click", "drag", "scroll", "volume", "gentle", "hard", "opening", "alone" }.Select(k => L("reacts." + k))));
-        Note(L("cursor.shortcut", "keys", "Ctrl + Alt + Shift + C"));
+        if (isPack)
+        {
+            string reacts = model.Current.IsFeatured(model.Pack) ? (CharacterPack.Localized(model.Pack.Reactions) ?? L("sekai.reactions")) : L("sekai.reactions");
+            string sc = model.Current.IsFeatured(model.Pack) ? (CharacterPack.Localized(model.Pack.Shortcut) ?? L("sekai.shortcut")) : L("sekai.shortcut");
+            Note(reacts);
+            Note(sc.Replace("{keys}", "Ctrl + Alt + Shift + C"));
+        }
+        else
+        {
+            Note(string.Join("\n", new[] { "click", "drag", "scroll", "volume", "gentle", "hard", "opening", "alone" }.Select(k => L("reacts." + k))));
+            Note(L("cursor.shortcut", "keys", "Ctrl + Alt + Shift + C"));
+        }
     }
 
     void ToyTiles()

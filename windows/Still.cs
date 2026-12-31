@@ -5,28 +5,117 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.IO;
 
+/// Per-view motion & scratch surfaces so overlay, Studio preview and duet partners stay isolated with zero per-frame allocations.
+sealed class PackViewState : IDisposable
+{
+    public readonly PackMotion Lead = new PackMotion();
+    public readonly PackMotion Guest = new PackMotion();
+    Surface leadBuf, guestBuf;
+    public Surface Buffer(ref Surface slot, int w, int h)
+    {
+        if (slot == null || slot.w != w || slot.h != h) { slot?.Dispose(); slot = new Surface(w, h); }
+        return slot;
+    }
+    public Surface LeadBuffer(int w, int h) => Buffer(ref leadBuf, w, h);
+    public Surface GuestBuffer(int w, int h) => Buffer(ref guestBuf, w, h);
+    public void Dispose() { leadBuf?.Dispose(); guestBuf?.Dispose(); leadBuf = guestBuf = null; }
+}
+
 /// Draws one live character, or a still picture of one: gallery, icons, test sheets.
 static class Still
 {
     public static readonly RectangleF Whole = new RectangleF(0, 0, 240, 220);
 
-    /// Draws the character as it is right now. (ox, oy) is the canvas point at the bottom left corner of the picture.
-    public static void Live(Surface to, Animator a, Style s, float scale, float ox = 0, float oy = 0, bool bones = false)
+    static void DrawPackSingle(Surface to, Animator a, Style s, float scale, float ox, float oy, bool bones, CharacterPack pack, PackMotion motion)
     {
+        var rig = PackRenderer.Shared.RigFor(pack, s.CharacterId);
+        var frame = (motion ?? new PackMotion()).Frame(a, rig, pack, bones);
+        var crop = new RectangleF(ox, oy, to.w / scale, to.h / scale);
+        PackRenderer.Shared.Draw(frame, s, pack, to, crop, 1f);
+        if (!bones && !Effects.Active(a)) return;
+        using (var g = Graphics.FromImage(to.bmp)) { Effects.Setup(g, to.h, scale, ox, oy); Effects.Draw(g, a, frame.Anchors, s, bones, pack); }
+    }
+
+    static void DrawPackPair(Surface to, Animator a, Style s, VoiceLine line, float scale, float ox, float oy, bool bones, CharacterPack pack, PackViewState state)
+    {
+        float p = M.smooth(Math.Min(a.t, line.Duration - a.t) / 0.19f);
+        float k = 1f - 0.14f * p;
+        int sw = Math.Max(1, (int)Math.Round(to.w * k)), sh = Math.Max(1, (int)Math.Round(to.h * k));
+        float subScale = scale * k;
+        // Anchor both characters to the same ground baseline (OriginY / CanvasH from bottom).
+        float yTop = (to.h - sh) * (1f - Rig.OriginY / Rig.CanvasH);
+        float xMid = (to.w - sw) * 0.5f;
+        float spacing = to.w * 0.195f;
+        float leadX = xMid - spacing * p;
+        float guestX = xMid + spacing * (1.6f - 0.6f * p);
+
+        var owned = state == null ? new PackViewState() : null;
+        var st = state ?? owned;
+        try
+        {
+            var leadSurf = st.LeadBuffer(sw, sh);
+            var guestSurf = st.GuestBuffer(sw, sh);
+            DrawPackSingle(leadSurf, a, s, subScale, ox, oy, bones, pack, st.Lead);
+            var guestStyle = Style.ForPack(pack.ById[line.Partner], pack);
+            DrawPackSingle(guestSurf, a, guestStyle, subScale, ox, oy, bones, pack, st.Guest);
+
+            to.Clear();
+            using (var g = Graphics.FromImage(to.bmp))
+            {
+                g.CompositingMode = CompositingMode.SourceOver;
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.DrawImage(leadSurf.bmp, leadX, yTop, sw, sh);
+                if (p > 0.005f)
+                {
+                    var cm = new ColorMatrix { Matrix33 = p };
+                    using (var ia = new ImageAttributes())
+                    {
+                        ia.SetColorMatrix(cm);
+                        g.DrawImage(guestSurf.bmp, new Rectangle((int)Math.Round(guestX), (int)Math.Round(yTop), sw, sh), 0, 0, sw, sh, GraphicsUnit.Pixel, ia);
+                    }
+                }
+            }
+        }
+        finally { owned?.Dispose(); }
+    }
+
+    /// Draws the character as it is right now. (ox, oy) is the canvas point at the bottom left corner of the picture.
+    public static void Live(Surface to, Animator a, Style s, float scale, float ox = 0, float oy = 0, bool bones = false, CharacterPack pack = null, PackViewState state = null)
+    {
+        if (s.IsPack && pack != null && pack.ById.ContainsKey(s.CharacterId))
+        {
+            if (a.act == Act.meow && a.activeVoice != null && a.activeVoice.Paired &&
+                s.CharacterId == a.activeVoice.Number && pack.ById.ContainsKey(a.activeVoice.Partner))
+            {
+                DrawPackPair(to, a, s, a.activeVoice, scale, ox, oy, bones, pack, state);
+                return;
+            }
+            DrawPackSingle(to, a, s, scale, ox, oy, bones, pack, state?.Lead);
+            return;
+        }
         bool pic = s.animal == Animal.picture;
         var f = Rig.Build(a.pose, s, a.heading + a.spin, a.eyes, a.act == Act.loading ? M.frac(a.time * 1.1f) : -1, a.time);
         if (pic) to.Clear(); else Renderer.Shared.Draw(f, to, scale, ox, oy);
         if (!pic && !bones && !Effects.Active(a)) return;
-        using (var g = Graphics.FromImage(to.bmp)) { Effects.Setup(g, to.h, scale, ox, oy); if (pic) Sticker.Draw(g, a, s); Effects.Draw(g, a, f, s, bones && !pic); }
+        using (var g = Graphics.FromImage(to.bmp)) { Effects.Setup(g, to.h, scale, ox, oy); if (pic) Sticker.Draw(g, a, s); Effects.Draw(g, a, f, s, bones && !pic, pack); }
     }
 
-    public static Bitmap Image(Style s, Act act = Act.idle, float t = 0, float heading = -2.3f, float scale = 2, RectangleF? crop = null, float shadow = 1, bool bones = false, Func<Pose, Pose> tweak = null)
+    public static Bitmap Image(Style s, Act act = Act.idle, float t = 0, float heading = -2.3f, float scale = 2, RectangleF? crop = null, float shadow = 1, bool bones = false, Func<Pose, Pose> tweak = null, CharacterPack pack = null)
     {
         var r = crop ?? Whole; int w = Math.Max(1, (int)(r.Width * scale)), h = Math.Max(1, (int)(r.Height * scale));
         var a = new Animator { heading = heading }; if (act == Act.walk) a.gait = 1.6f; else if (act == Act.run) a.gait = 2.6f;
+        if (s.IsPack && pack != null && act == Act.meow && pack.ById.ContainsKey(s.CharacterId)) a.activeVoice = pack.Solos(s.CharacterId)[0];
         a.play(act); a.seek(t);
         using (var to = new Surface(w, h))
         {
+            if (s.IsPack && pack != null && pack.ById.ContainsKey(s.CharacterId))
+            {
+                var rig = PackRenderer.Shared.RigFor(pack, s.CharacterId);
+                var frame = new PackMotion().Frame(a, rig, pack, bones);
+                PackRenderer.Shared.Draw(frame, s, pack, to, r, shadow);
+                using (var g = Graphics.FromImage(to.bmp)) { Effects.Setup(g, h, scale, r.X, r.Y); Effects.Draw(g, a, frame.Anchors, s, bones, pack); }
+                return new Bitmap(to.bmp);
+            }
             if (s.animal == Animal.picture)
             {
                 to.Clear();
@@ -36,27 +125,44 @@ static class Still
             {
                 var f = Rig.Build(tweak == null ? a.pose : tweak(a.pose), s, heading + a.spin, a.eyes, act == Act.loading ? M.frac(t) : -1, t, shadow);
                 Renderer.Shared.Draw(f, to, scale, r.X, r.Y);
-                using (var g = Graphics.FromImage(to.bmp)) { Effects.Setup(g, h, scale, r.X, r.Y); Effects.Draw(g, a, f, s, bones); }
+                using (var g = Graphics.FromImage(to.bmp)) { Effects.Setup(g, h, scale, r.X, r.Y); Effects.Draw(g, a, f, s, bones, pack); }
             }
             return new Bitmap(to.bmp);      // a copy that owns its memory
         }
     }
 
-    /// Just the head, for the taskbar corner icon.
-    public static Bitmap Head(Style s, int px)
+    static RectangleF PortraitRect(Style s, CharacterPack pack)
     {
+        var c = pack.ById[s.CharacterId];
+        float side = c.PortraitSide ?? 72f, top = c.PortraitTop ?? 168f;
+        return new RectangleF(120f - side / 2f, top - side, side, side);
+    }
+
+    /// Just the head, for the taskbar corner icon.
+    public static Bitmap Head(Style s, int px, CharacterPack pack = null)
+    {
+        if (s.IsPack && pack != null && pack.ById.ContainsKey(s.CharacterId))
+        {
+            var rect = PortraitRect(s, pack);
+            return Image(s, heading: -1.57f, scale: px / rect.Width + 0.0001f, crop: rect, shadow: 0, pack: pack);
+        }
         float side = s.animal == Animal.bunny ? 106 : 78;
         if (s.animal == Animal.picture) { var b = new Bitmap(px, px, PixelFormat.Format32bppPArgb); using (var g = Graphics.FromImage(b)) { g.InterpolationMode = InterpolationMode.HighQualityBicubic; Sticker.Use(s, img => g.DrawImage(img, 0, 0, px, px)); } return b; }
         return Image(s, Act.sit, 0, -1.75f, px / side + 0.0001f, new RectangleF(120 - side / 2, 92, side, side), 0, false, p => { p.headPitch = 0.3f; p.headRoll = 0.1f; p.eyeOpen = 1; p.earBack = 0; return p; });
     }
 
     /// The head in a round badge. Its middle is the picture's middle, so text beside it lines up.
-    public static Bitmap Badge(Style s, int px)
+    public static Bitmap Badge(Style s, int px, CharacterPack pack = null)
     {
         var b = new Bitmap(px, px, PixelFormat.Format32bppPArgb);
         using (var g = Graphics.FromImage(b)) using (var gold = new SolidBrush(Style.Rgb(Model.Red ? "D9566D" : "F3CB57")))
         {
             g.SmoothingMode = SmoothingMode.AntiAlias; g.InterpolationMode = InterpolationMode.HighQualityBicubic; g.PixelOffsetMode = PixelOffsetMode.Half; g.FillEllipse(gold, 0, 0, px, px);
+            if (s.IsPack && pack != null && pack.ById.ContainsKey(s.CharacterId))
+            {
+                using (var i = Head(s, px, pack)) using (var q = new TextureBrush(i)) g.FillEllipse(q, 0, 0, px, px);
+                return b;
+            }
             if (s.animal == Animal.picture) { Sticker.Use(s, img => g.DrawImage(img, px * 0.12f, px * 0.12f, px * 0.76f, px * 0.76f)); return b; }
             float side = s.animal == Animal.bunny ? 124 : 96, y = s.animal == Animal.bunny ? 78 : 74;
             using (var i = Image(s, Act.sit, 0, -1.75f, px / side + 0.0001f, new RectangleF(120 - side / 2, y, side, side), 0, false, p => { p.headPitch = 0.3f; p.headRoll = 0.1f; p.eyeOpen = 1; p.earBack = 0; p.tailSide = 0; p.tailUp = 0; return p; }))
@@ -65,7 +171,7 @@ static class Still
         return b;
     }
 
-    public static Bitmap AppIcon(Style s, int px)
+    public static Bitmap AppIcon(Style s, int px, CharacterPack pack = null)
     {
         var b = new Bitmap(px, px, PixelFormat.Format32bppPArgb);
         using (var g = Graphics.FromImage(b)) using (var path = new GraphicsPath())
@@ -74,6 +180,13 @@ static class Still
             float m = px * 0.02f, w = px - 2 * m, r = w * 0.45f;
             path.AddArc(m, m, r, r, 180, 90); path.AddArc(m + w - r, m, r, r, 270, 90); path.AddArc(m + w - r, m + w - r, r, r, 0, 90); path.AddArc(m, m + w - r, r, r, 90, 90); path.CloseFigure();
             using (var q = new LinearGradientBrush(new PointF(0, 0), new PointF(0, px), Style.Rgb(Model.Red ? "DE5F76" : "F3CB57"), Style.Rgb(Model.Red ? "A92C46" : "DDA526"))) g.FillPath(q, path);
+            if (s.IsPack && pack != null && pack.ById.ContainsKey(s.CharacterId))
+            {
+                var crop = PortraitRect(s, pack); crop.Inflate(4f, 4f);
+                using (var i = Image(s, heading: -1.73f, scale: px / crop.Width + 0.0001f, crop: crop, shadow: 0, pack: pack))
+                using (var q = new TextureBrush(i)) g.FillPath(q, path);
+                return b;
+            }
             if (s.animal == Animal.picture) { Sticker.Use(s, img => g.DrawImage(img, px * 0.13f, px * 0.13f, px * 0.74f, px * 0.74f)); return b; }
             float side = s.animal == Animal.bunny ? 132 : 95;
             using (var i = Image(s, Act.sit, 0, -1.85f, px / side + 0.0001f, new RectangleF(120 - side / 2, 80, side, side), 0, false, p => { p.headRoll = 0.1f; p.headPitch = 0.3f; p.tailSide = 0; p.tailUp = 0; p.eyeOpen = 1; p.earBack = 0; return p; }))

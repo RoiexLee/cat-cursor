@@ -22,9 +22,12 @@ static class Program
     {
         string After(string flag) { int i = Array.IndexOf(args, flag); return i >= 0 && i + 1 < args.Length ? args[i + 1] : null; }
         if (After("--guard") is string pid) return Guard(int.Parse(pid));
-        bool testing = args.Any(a => a.EndsWith("test") || a == "--sheet" || a == "--icon");
+        bool testing = args.Any(a => a.EndsWith("test") || a == "--sheet" || a == "--icon" || a == "--check-pack");
         try
         {
+            if (args.Contains("--check-pack")) return CheckPack(After("--check-pack") ?? Environment.GetEnvironmentVariable("CATCURSOR_PACK"));
+            if (After("--packtest") is string packOut) return PackTest.Run(packOut) ? 0 : 1;
+            if (After("--packuitest") is string uiOut) return PackTest.Ui(uiOut) ? 0 : 1;
             if (After("--sheet") is string sheet) { Still.Sheet(sheet); Toys.Sheet(Path.ChangeExtension(sheet, null) + "-toys.png"); return 0; }
             if (After("--icon") is string icon) { Still.Ico(Style.Builtins[0], icon); return 0; }
             if (After("--logictest") is string log) return SelfTest.Logic(log) ? 0 : 1;
@@ -70,6 +73,42 @@ static class Program
         return 0;
     }
 
+    static int CheckPack(string path)
+    {
+        AttachConsole(-1);
+        string outFile = Environment.GetEnvironmentVariable("CATCURSOR_CHECK_OUT");
+        void Report(string msg)
+        {
+            Console.WriteLine(msg);
+            if (!string.IsNullOrEmpty(outFile)) File.WriteAllText(outFile, msg + "\n");
+        }
+        try
+        {
+            if (string.IsNullOrWhiteSpace(path)) throw new PackError("No pack path provided. Pass a directory or .zip after --check-pack or set CATCURSOR_PACK.");
+            CharacterPack pack;
+            string tempDir = null;
+            if (File.Exists(path) && path.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+            {
+                tempDir = Path.Combine(Path.GetTempPath(), "catcursor-check-" + Guid.NewGuid().ToString("N"));
+                pack = CharacterPack.ImportZip(path, tempDir);
+            }
+            else pack = CharacterPack.Load(path, verifyMeshes: true);
+            try
+            {
+                pack.CheckAudio();
+                int pairs = pack.Lines.Count(l => l.Paired);
+                Report($"Pack OK: characters={pack.Characters.Length}, solos={pack.Lines.Length - pairs}, duets={pairs}");
+                return 0;
+            }
+            finally { if (tempDir != null && Directory.Exists(tempDir)) try { Directory.Delete(tempDir, true); } catch (IOException) { } }
+        }
+        catch (Exception e)
+        {
+            Report("Character pack: " + e.Message);
+            return 2;
+        }
+    }
+
     static int told;
     public static void Oops(Exception e)
     {
@@ -98,8 +137,8 @@ sealed class Tray : NativeWindow, IDisposable
     /// The icon follows the chosen style.
     void Draw()
     {
-        var s = model.Current; if (drawn == s.Key) return; drawn = s.Key;
-        using (var b = Still.Head(s, Math.Max(16, SystemInformation.SmallIconSize.Width))) { var h = b.GetHicon(); icon.Icon = Icon.FromHandle(h); if (handle != IntPtr.Zero) Native.DestroyIcon(handle); handle = h; }
+        var s = model.Current; string key = (model.Pack?.Root ?? "") + "|" + s.Key; if (drawn == key) return; drawn = key;
+        using (var b = Still.Head(s, Math.Max(16, SystemInformation.SmallIconSize.Width), model.Pack)) { var h = b.GetHicon(); icon.Icon = Icon.FromHandle(h); if (handle != IntPtr.Zero) Native.DestroyIcon(handle); handle = h; }
     }
     void Fill(ToolStripItemCollection l)
     {
@@ -107,10 +146,27 @@ sealed class Tray : NativeWindow, IDisposable
         l.Clear();
         Add(Lang.L(model.set.enabled ? "menu.off" : "menu.on"), () => model.Toggle(!model.set.enabled), false, "Ctrl+Alt+Shift+C"); l.Add(new ToolStripSeparator());
         var styles = new ToolStripMenuItem(Lang.L("menu.style")); ((ToolStripDropDownMenu)styles.DropDown).ImageScalingSize = new Size(28, 28);
-        foreach (var s in model.All) { string id = s.id; styles.DropDownItems.Add(new ToolStripMenuItem(s.Title.Replace("&", "&&"), Studio.ThumbPicture(s, 56), (o, e) => model.Select(id)) { Checked = id == model.Current.id }); }
+        foreach (var s in model.Gallery) { string id = s.id; styles.DropDownItems.Add(new ToolStripMenuItem(s.TitleFor(model.Pack).Replace("&", "&&"), Studio.ThumbPicture(s, 56, model.Pack), (o, e) => model.Select(id)) { Checked = id == model.Current.id }); }
         l.Add(styles);
+        if (model.Pack != null)
+        {
+            var cast = new ToolStripMenuItem(Lang.L("sekai.choose"));
+            foreach (var c in model.Pack.Characters) { int cid = c.Id; cast.DropDownItems.Add(new ToolStripMenuItem(c.Name.Replace("&", "&&"), null, (o, e) => model.SelectCharacter(cid)) { Checked = model.Current.IsPack && model.Current.CharacterId == cid }); }
+            l.Add(cast);
+        }
+        var packMenu = new ToolStripMenuItem(Lang.L(model.Pack != null ? "pack.change" : "pack.import"));
+        packMenu.DropDownItems.Add(new ToolStripMenuItem(Lang.L("pack.importZip"), null, (o, e) => PackActions.ImportZipDialog(studio, model)));
+        packMenu.DropDownItems.Add(new ToolStripMenuItem(Lang.L("pack.importFolder"), null, (o, e) => PackActions.ChooseFolderDialog(studio, model)));
+        if (model.Pack != null)
+        {
+            packMenu.DropDownItems.Add(new ToolStripSeparator());
+            packMenu.DropDownItems.Add(new ToolStripMenuItem(Lang.L("pack.remove"), null, (o, e) => { PackImages.Clear(); model.UnloadPack(); }));
+        }
+        l.Add(packMenu);
         Add(Lang.L(overlay.HasYarn ? "menu.yarnAway" : "menu.yarnThrow"), overlay.ToggleYarn, ok: model.set.enabled);
-        Add(Lang.L("menu.sounds"), () => { model.set.sounds = !model.set.sounds; model.SaveSoon(); model.Sound(Act.meow); }, model.set.sounds); l.Add(new ToolStripSeparator());
+        if (model.Current.IsPack && model.Pack != null)
+            Add(Lang.L("pack.voice"), () => { model.VoiceEnabled = !model.VoiceEnabled; model.Sound(Act.meow); }, model.VoiceEnabled);
+        Add(Lang.L("menu.sounds"), () => { model.set.sounds = !model.set.sounds; model.SaveSoon(); model.Sound(model.Current.IsPack ? Act.leftPaw : Act.meow); }, model.set.sounds); l.Add(new ToolStripSeparator());
         Add(Lang.L("menu.customize"), OpenStudio); Add(Lang.L("menu.quit"), app.Shutdown);
     }
     public void OpenStudio()

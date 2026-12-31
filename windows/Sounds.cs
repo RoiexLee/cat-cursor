@@ -5,11 +5,13 @@ using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading;
+using System.Windows.Media;
+using System.Windows.Threading;
 
-/// Short sounds for what the cat does. The files are made by promo/sound.py and live inside the .exe.
+/// Short built-in effects via winmm waveOut, plus external pack voice playback (WAV & M4A) via a dedicated STA MediaPlayer thread.
 static class Sounds
 {
-    public static readonly string[] Names = new[] { "tap", "tap2", "roll", "purr", "fall" }.Concat(Enum.GetNames(typeof(Animal)).Select(a => "voice-" + a)).ToArray();
+    public static readonly string[] Names = new[] { "tap", "tap2", "roll", "purr", "fall" }.Concat(Style.EditableAnimals.Select(a => "voice-" + a)).ToArray();
     static string Name(Act a, Animal n)
     {
         switch (a)
@@ -17,7 +19,7 @@ static class Sounds
             case Act.leftPaw: case Act.bothPaws: return "tap";
             case Act.rightPaw: return "tap2";
             case Act.roll: case Act.purr: case Act.fall: return a.ToString();
-            case Act.meow: return "voice-" + n;
+            case Act.meow: return n == Animal.pack ? null : "voice-" + n;
             default: return null;
         }
     }
@@ -82,4 +84,66 @@ static class Sounds
     }
     /// For the tests: the sounds that are missing or empty.
     public static string[] Broken() => Names.Where(n => { try { var w = Load(n); return w.samples.Length < 1000 || w.f.bits != 16; } catch (IOException) { return true; } }).ToArray();
+
+    // ---- External pack voices (WAV & M4A) via a single dedicated STA MediaPlayer thread
+    static readonly object voiceGate = new object();
+    static Dispatcher voiceDisp;
+    static MediaPlayer voicePlayer;
+    static object voiceOwner;
+
+    static Dispatcher EnsureVoiceHost()
+    {
+        lock (voiceGate)
+        {
+            if (voiceDisp != null) return voiceDisp;
+            var ready = new ManualResetEventSlim(false);
+            var th = new Thread(() =>
+            {
+                voiceDisp = Dispatcher.CurrentDispatcher;
+                voicePlayer = new MediaPlayer();
+                voicePlayer.MediaEnded += (o, e) => { voicePlayer.Stop(); voiceOwner = null; };
+                voicePlayer.MediaFailed += (o, e) => { voicePlayer.Close(); voiceOwner = null; };
+                ready.Set();
+                Dispatcher.Run();
+            }) { IsBackground = true, Name = "pack-voice" };
+            th.SetApartmentState(ApartmentState.STA);
+            th.Start();
+            ready.Wait(5000);
+            return voiceDisp;
+        }
+    }
+
+    public static void PlayVoice(string filePath, double volume, object owner = null)
+    {
+        if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath)) return;
+        var disp = EnsureVoiceHost();
+        if (disp == null) return;
+        double v = Math.Max(0, Math.Min(1, volume));
+        disp.BeginInvoke(new Action(() =>
+        {
+            try
+            {
+                voicePlayer.Stop();
+                voicePlayer.Close();
+                voiceOwner = owner;
+                voicePlayer.Volume = v;
+                voicePlayer.Open(new Uri(filePath));
+                voicePlayer.Play();
+            }
+            catch (Exception) { voiceOwner = null; }
+        }));
+    }
+
+    public static void CancelVoice(object owner = null)
+    {
+        Dispatcher disp;
+        lock (voiceGate) disp = voiceDisp;
+        if (disp == null) return;
+        disp.BeginInvoke(new Action(() =>
+        {
+            if (owner != null && !ReferenceEquals(voiceOwner, owner)) return;
+            try { voicePlayer.Stop(); voicePlayer.Close(); } catch (Exception) { }
+            voiceOwner = null;
+        }));
+    }
 }
