@@ -124,7 +124,7 @@ if let i = args.firstIndex(of: "--check-pack") {
         exit(2)
     }
 }
-if args.contains("--logictest") { exit(SelfTest.logic() ? 0 : 1) }
+if args.contains("--logictest") { _ = NSApplication.shared; exit(SelfTest.logic() ? 0 : 1) }
 let app = NSApplication.shared, delegate = App()
 app.delegate = delegate
 if let i = args.firstIndex(of: "--langsheet"), args.count > i + 1 { SelfTest.langSheet(args[i + 1]); exit(0) }
