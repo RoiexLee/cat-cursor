@@ -1,0 +1,126 @@
+name: Release
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag name (e.g. v1.4.0-pack.1)'
+        required: true
+        type: string
+permissions:
+  contents: write
+
+jobs:
+  check-languages:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 Languages/check.py
+
+  build-windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults: { run: { working-directory: windows, shell: pwsh } }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Windows Release
+        run: |
+          dotnet build -c Release -o out -nologo -v q
+          if ($LASTEXITCODE) { exit 1 }
+          mkdir ../shots, ../settings -Force | Out-Null
+          if (!(Test-Path cat.ico)) {
+            $p = Start-Process "out/Cat Cursor.exe" -ArgumentList '--icon', 'cat.ico' -Wait -PassThru
+            if ($p.ExitCode) { if (Test-Path "$env:TEMP/catcursor-error.txt") { Get-Content "$env:TEMP/catcursor-error.txt" }; exit 1 }
+            dotnet build -c Release -o out -nologo -v q
+            if ($LASTEXITCODE) { exit 1 }
+          }
+          Compress-Archive -Path "out/Cat Cursor.exe" -DestinationPath "../Cat-Cursor-Windows.zip" -Force
+      - name: Verify Windows Release
+        run: |
+          $s = (Resolve-Path ../shots).Path
+          $env:CATCURSOR_DIR = "$pwd\..\settings\logic"
+          $p = Start-Process "out/Cat Cursor.exe" -ArgumentList '--logictest', "`"$s\logic.txt`"" -Wait -PassThru
+          if (Test-Path "$s\logic.txt") { Get-Content "$s\logic.txt" }
+          if ($p.ExitCode) { exit $p.ExitCode }
+          $env:CATCURSOR_DIR = "$pwd\..\settings\studio"
+          $p = Start-Process "out/Cat Cursor.exe" -ArgumentList '--studiotest', "`"$s`"" -Wait -PassThru
+          if ($p.ExitCode) { exit $p.ExitCode }
+          python ../Tests/check_pack_ci.py "out/Cat Cursor.exe"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: Cat-Cursor-Windows.zip
+
+  build-macos:
+    runs-on: macos-14
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build macOS Universal Release
+        run: |
+          chmod +x build.sh
+          ./build.sh --no-install
+          lipo -info "build/Cat Cursor.app/Contents/MacOS/CatCursor"
+          cp build/Cat-Cursor.zip build/Cat-Cursor-macOS.zip
+      - name: Verify macOS Release
+        run: |
+          mkdir -p "$RUNNER_TEMP/settings"
+          CATCURSOR_DIR="$RUNNER_TEMP/settings" "build/Cat Cursor.app/Contents/MacOS/CatCursor" --logictest
+          python3 Tests/check_pack_ci.py "build/Cat Cursor.app/Contents/MacOS/CatCursor"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          path: build/Cat-Cursor-macOS.zip
+
+  release:
+    needs: [check-languages, build-windows, build-macos]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-windows
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-macos
+          path: dist
+      - name: Generate SHA-256 checksums
+        working-directory: dist
+        run: |
+          sha256sum Cat-Cursor-Windows.zip Cat-Cursor-macOS.zip > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ inputs.tag || github.ref_name }}
+        run: |
+          cat > release-notes.md <<'EOF'
+          ## Cat Cursor (Windows + macOS, Character Pack v1)
+
+          ### 下载产物 / Downloads
+          - **Windows**: `Cat-Cursor-Windows.zip` — 解压后直接运行 `Cat Cursor.exe`（Windows 10/11，无需安装额外运行库）。
+          - **macOS**: `Cat-Cursor-macOS.zip` — Universal 二进制（支持 Apple Silicon & Intel，macOS 14+），解压后拖入 `/Applications`。
+          - **Checksums**: `SHA256SUMS.txt`
+
+          ### macOS 首次打开提示
+          由于本应用使用自签名（ad-hoc signing），首次启动如遇“无法验证开发者”或“文件已损坏”，请在终端执行：
+          ```bash
+          xattr -cr "/Applications/Cat Cursor.app"
+          ```
+
+          ### 外部 3D 角色包导入 / Character Pack Import
+          - 默认启动即为完整原版 Cat Cursor 动物桌宠，本发布包**不包含**任何第三方受版权保护的角色模型或语音素材。
+          - 点击设置窗口右上角的 **“导入角色包…” / “Import pack…”**，选择本地 Character Pack v1 格式的 `.zip` 压缩包或文件夹，即可热加载 3D 角色、表情与单/双人语音。
+          EOF
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" dist/Cat-Cursor-Windows.zip dist/Cat-Cursor-macOS.zip dist/SHA256SUMS.txt --clobber
+            gh release edit "$TAG_NAME" --notes-file release-notes.md
+          else
+            gh release create "$TAG_NAME" dist/Cat-Cursor-Windows.zip dist/Cat-Cursor-macOS.zip dist/SHA256SUMS.txt \
+              --title "Cat Cursor $TAG_NAME" --notes-file release-notes.md
+          fi

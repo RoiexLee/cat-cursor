@@ -1,8 +1,10 @@
 name: Windows app
 on:
   push:
-    branches: [main, windows]
-    paths: ['windows/**', 'Sounds/**', 'Languages/**', '.github/workflows/windows.yml']
+    branches: [main, windows, 'feat/**']
+    paths: ['windows/**', 'Sounds/**', 'Languages/**', 'Tests/check_pack_ci.py', '.github/workflows/windows.yml']
+  pull_request:
+    paths: ['windows/**', 'Sounds/**', 'Languages/**', 'Tests/check_pack_ci.py', '.github/workflows/windows.yml']
 permissions:
   contents: read
 jobs:
@@ -22,7 +24,9 @@ jobs:
             $p = Start-Process "out/Cat Cursor.exe" -ArgumentList '--icon', 'cat.ico' -Wait -PassThru
             if ($p.ExitCode) { Get-Content "$env:TEMP/catcursor-error.txt"; exit 1 }
             Copy-Item cat.ico ../shots; dotnet build -c Release -o out -nologo -v q
+            if ($LASTEXITCODE) { exit 1 }
           }
+          Compress-Archive -Path "out/Cat Cursor.exe" -DestinationPath "../Cat-Cursor-Windows.zip" -Force
           Get-ChildItem out | Format-Table Name, Length
       - name: Test
         run: |
@@ -36,6 +40,8 @@ jobs:
           if (Test-Path "$env:TEMP/catcursor-error.txt") { Get-Content "$env:TEMP/catcursor-error.txt" }
           Get-ChildItem ../settings -Recurse -Filter errors.txt | Get-Content
           exit $bad
+      - name: Test Character Pack loader
+        run: python ../Tests/check_pack_ci.py "out/Cat Cursor.exe"
       - name: Start it for real, then kill it
         run: |
           $e = (Resolve-Path "out/Cat Cursor.exe").Path; $p = Start-Process $e -PassThru; Start-Sleep 6
@@ -51,4 +57,5 @@ jobs:
           name: windows
           path: |
             windows/out/Cat Cursor.exe
+            Cat-Cursor-Windows.zip
             shots

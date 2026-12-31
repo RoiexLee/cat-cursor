@@ -1,0 +1,33 @@
+name: macOS app
+on:
+  push:
+    branches: [main, 'feat/**']
+    paths: ['Sources/**', 'Sounds/**', 'Languages/**', 'Tests/check_pack_ci.py', 'build.sh', '.github/workflows/macos.yml']
+  pull_request:
+    paths: ['Sources/**', 'Sounds/**', 'Languages/**', 'Tests/check_pack_ci.py', 'build.sh', '.github/workflows/macos.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-14
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Universal App (arm64 + x86_64)
+        run: |
+          chmod +x build.sh
+          ./build.sh --no-install
+          lipo -info "build/Cat Cursor.app/Contents/MacOS/CatCursor"
+          cp build/Cat-Cursor.zip build/Cat-Cursor-macOS.zip
+          ls -lh build/Cat-Cursor-macOS.zip
+      - name: Logic test
+        run: |
+          mkdir -p "$RUNNER_TEMP/settings"
+          CATCURSOR_DIR="$RUNNER_TEMP/settings" "build/Cat Cursor.app/Contents/MacOS/CatCursor" --logictest
+      - name: Test Character Pack loader
+        run: python3 Tests/check_pack_ci.py "build/Cat Cursor.app/Contents/MacOS/CatCursor"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macos
+          path: build/Cat-Cursor-macOS.zip
