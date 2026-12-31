@@ -76,7 +76,13 @@ struct BitView: View {
 }
 struct FaceView: View {
     let style: Style; var side: CGFloat = 26
-    var body: some View { Canvas { g, _ in Bit.face(g, side / 2, side * 0.58, side / 44, style) }.frame(width: side, height: side).accessibilityHidden(true) }
+    var body: some View {
+        if style.isPack {
+            Image(nsImage: Thumbs.image(style, side)).resizable().scaledToFit().frame(width: side, height: side).clipShape(Circle()).accessibilityHidden(true)
+        } else {
+            Canvas { g, _ in Bit.face(g, side / 2, side * 0.58, side / 44, style) }.frame(width: side, height: side).accessibilityHidden(true)
+        }
+    }
 }
 
 // ---- yarn
@@ -284,21 +290,21 @@ struct CatMenu: View {
         VStack(spacing: 0) {
             HStack(spacing: 6) {
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(s.title).font(.system(size: 19, weight: .bold, design: .rounded)).lineLimit(1).minimumScaleFactor(0.7)
+                    Text(s.titleFor(model.pack)).font(.system(size: 19, weight: .bold, design: .rounded)).lineLimit(1).minimumScaleFactor(0.7)
                     Toggle(isOn: $model.enabled) { Text(L(model.enabled ? "state.on" : "state.off")).font(.system(size: 13, weight: .semibold)) }.toggleStyle(PlayToggle(look: look, style: s, plain: true))
                         .padding(.leading, 11).padding(.trailing, 6).frame(height: 36).background(Capsule().fill(.white)).foregroundStyle(.black).accessibilityLabel("Cat Cursor").help("⌃⌥⌘C")
                 }.foregroundStyle(dark ? .white : .black)
                 Spacer(minLength: 0)
-                Image(nsImage: Thumbs.image(s, 104)).frame(width: 104, height: 100).opacity(model.enabled ? 1 : 0.45).accessibilityHidden(true)
+                Image(nsImage: Thumbs.image(s, 104, pack: model.pack)).resizable().scaledToFit().frame(width: 104, height: 100).opacity(model.enabled ? 1 : 0.45).accessibilityHidden(true)
             }.padding(.leading, 20).padding(.trailing, 12).padding(.top, Ears.up + 6).padding(.bottom, 4)
 
             VStack(alignment: .leading, spacing: 13) {
                 ScrollViewReader { sc in
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 6) {
-                            ForEach(model.custom.reversed() + Style.builtins) { x in
-                                Button { model.selected = x.id } label: { Image(nsImage: Thumbs.image(x)).resizable().frame(width: 50, height: 50).padding(3).background(RoundedRectangle(cornerRadius: 14).fill(x.id == model.selected ? look.accent.opacity(0.4) : .black.opacity(0.05))) }
-                                    .buttonStyle(.plain).id(x.id).help(x.title).accessibilityLabel(x.title).accessibilityAddTraits(x.id == model.selected ? .isSelected : [])
+                            ForEach(model.gallery) { x in
+                                Button { model.selected = x.id } label: { Image(nsImage: Thumbs.image(x, pack: model.pack)).resizable().scaledToFit().frame(width: 50, height: 50).padding(3).background(RoundedRectangle(cornerRadius: 14).fill(x.id == model.selected ? look.accent.opacity(0.4) : .black.opacity(0.05))) }
+                                    .buttonStyle(.plain).id(x.id).help(x.titleFor(model.pack)).accessibilityLabel(x.titleFor(model.pack)).accessibilityAddTraits(x.id == model.selected ? .isSelected : [])
                             }
                         }.padding(.horizontal, 16)
                     }.onAppear { sc.scrollTo(model.selected, anchor: .center) }
@@ -309,7 +315,11 @@ struct CatMenu: View {
                             .padding(.horizontal, 12).frame(height: 48).background(RoundedRectangle(cornerRadius: 15).fill(look.accent)).foregroundStyle(look.ink).contentShape(Rectangle())
                     }.buttonStyle(.plain).disabled(!model.enabled).opacity(model.enabled ? 1 : 0.45)
                     PlaySlider(label: L("cursor.size"), part: .size, look: look, style: s, range: 36...150, value: $model.size)
-                    Toggle(isOn: Binding(get: { model.sounds }, set: { model.sounds = $0; model.sound(.meow) })) { Text(L("menu.sounds")).font(.system(size: 12.5, weight: .semibold)) }.toggleStyle(PlayToggle(look: look, style: s))
+                    if s.isPack && model.pack != nil {
+                        Toggle(isOn: Binding(get: { model.voiceEnabled }, set: { model.voiceEnabled = $0; if $0 { model.sound(.meow) } })) { Text(L("pack.voice")).font(.system(size: 12.5, weight: .semibold)) }.toggleStyle(PlayToggle(look: look, style: s))
+                    } else {
+                        Toggle(isOn: Binding(get: { model.sounds }, set: { model.sounds = $0; model.sound(.meow) })) { Text(L("menu.sounds")).font(.system(size: 12.5, weight: .semibold)) }.toggleStyle(PlayToggle(look: look, style: s))
+                    }
                     HStack(spacing: 8) {
                         foot(L("menu.customize"), "paintbrush.fill", customize).keyboardShortcut(",", modifiers: .command)
                         foot(L("menu.quit"), "power", quit).keyboardShortcut("q", modifiers: .command)

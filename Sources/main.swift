@@ -48,9 +48,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         iconWork?.cancel()
         let w = DispatchWorkItem { [weak self] in
             guard let self else { return }
-            let s = self.model.current
-            if let i = Still.head(s, px: 66) { let g = NSImage(cgImage: i, size: NSSize(width: 22, height: 22)); g.accessibilityDescription = "Cat Cursor"; self.item.button?.image = g }
-            if let i = Still.appIcon(s, px: 512) { NSApp.applicationIconImage = NSImage(cgImage: i, size: NSSize(width: 256, height: 256)) }
+            let s = self.model.current, pack = self.model.pack
+            if let i = Still.head(s, px: 66, pack: pack) { let g = NSImage(cgImage: i, size: NSSize(width: 22, height: 22)); g.accessibilityDescription = "Cat Cursor"; self.item.button?.image = g }
+            if let i = Still.appIcon(s, px: 512, pack: pack) { NSApp.applicationIconImage = NSImage(cgImage: i, size: NSSize(width: 256, height: 256)) }
         }
         iconWork = w; DispatchQueue.main.asyncAfter(deadline: .now() + 0.1, execute: w)
     }
@@ -96,6 +96,34 @@ if let i = args.firstIndex(of: "--heroes"), args.count > i + 1 { Still.heroes(ar
 if let i = args.firstIndex(of: "--toys"), args.count > i + 1 { Still.toys(args[i + 1]); exit(0) }
 if let i = args.firstIndex(of: "--icon"), args.count > i + 2 { if let g = Still.appIcon(Style.builtins[0], px: Int(args[i + 1])!) { Still.png(g, args[i + 2]) }; exit(0) }
 if let i = args.firstIndex(of: "--badges"), args.count > i + 1 { for s in Style.builtins { if let g = Still.badge(s, px: 144) { Still.png(g, "\(args[i + 1])/badge-\(s.id).png") }; for k in Look.allCases { if let g = Still.appIcon(s, px: 256, look: k) { Still.png(g, "\(args[i + 1])/icon-\(k.rawValue)-\(s.id).png") } }; if let g = Still.image(s, heading: -2.2, scale: 3) { Still.png(g, "\(args[i + 1])/\(s.id).png") } }; exit(0) }
+if let i = args.firstIndex(of: "--check-pack") {
+    let targetPath = args.count > i + 1 ? args[i + 1] : (ProcessInfo.processInfo.environment["CATCURSOR_PACK"] ?? "")
+    guard !targetPath.isEmpty else {
+        FileHandle.standardError.write(Data("Usage: CatCursor --check-pack <folder-or-zip>\n".utf8))
+        exit(2)
+    }
+    let url = URL(fileURLWithPath: targetPath)
+    do {
+        var tempRoot: URL?
+        defer { if let tempRoot { try? FileManager.default.removeItem(at: tempRoot) } }
+        let pack: CharacterPack
+        if url.pathExtension.lowercased() == "zip" {
+            let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("catcursor-check-" + UUID().uuidString, isDirectory: true)
+            tempRoot = tmp
+            pack = try CharacterPack.importZip(url, into: tmp)
+        } else {
+            pack = try CharacterPack(root: url, verifyMeshes: true)
+        }
+        try pack.checkAudio()
+        let solos = pack.lines.filter { !$0.paired }.count
+        let duets = pack.lines.filter { $0.paired }.count
+        print("Pack OK: characters=\(pack.characters.count), solos=\(solos), duets=\(duets)")
+        exit(0)
+    } catch {
+        FileHandle.standardError.write(Data("Pack error: \(error.localizedDescription)\n".utf8))
+        exit(2)
+    }
+}
 if args.contains("--logictest") { exit(SelfTest.logic() ? 0 : 1) }
 let app = NSApplication.shared, delegate = App()
 app.delegate = delegate

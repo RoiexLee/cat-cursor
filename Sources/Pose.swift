@@ -91,15 +91,18 @@ final class Animator {
     var rollAngle: Float = 0
     var rollSpeed: Float = 5
     var loudness: Float = 0.7
+    var activeVoice: VoiceLine?
     private(set) var wind: Float = 0 // lifts a cape: 0 hangs, 1 flies straight back
     private var blinkAt: Float = 2, twitchAt: Float = 3
     var toys = Plaything.yarn        // what it may play with
     private(set) var toy = Plaything.yarn, toyTime: Float = 0, toyShow: Float = 0      // the toy in use; it pops in, and shrinks away when play stops
 
-    var finished: Bool { act.duration.map { t >= $0 } ?? false }
+    var duration: Float? { act == .meow ? (activeVoice?.duration ?? act.duration) : act.duration }
+    var finished: Bool { duration.map { t >= $0 } ?? false }
 
     func play(_ a: Act, restart: Bool = false) {
         guard a != act || restart else { return }
+        if a != .meow { activeVoice = nil }
         // A kick of squash and stretch sells the change of move.
         switch (act, a) {
         case (.run, .idle), (.run, .walk), (.roll, _): motion.squash -= 2.6
@@ -120,7 +123,7 @@ final class Animator {
     func step(_ dt: Float) {
         time += dt
         wind += ((act == .run ? 1 : act == .walk || act == .drag ? 0.45 : act == .fall ? 0.7 : 0) - wind) * (1 - exp(-7 * dt))
-        let d = act.duration
+        let d = duration
         // While the button is held, freeze the tap at the moment of contact.
         if held, act == .leftPaw || act == .rightPaw || act == .bothPaws, t > 0.16 { t = 0.16 } else { t += dt }
         if let d, t > d { t = d }

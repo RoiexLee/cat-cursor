@@ -3,24 +3,48 @@ import AVFoundation
 /// Short sounds for what the cat does. The files are made by promo/sound.py.
 final class Sounds {
     static let shared = Sounds()
-    static let names = ["tap", "tap2", "roll", "purr", "fall"] + Animal.allCases.map { "voice-\($0.rawValue)" }
+    static let names = ["tap", "tap2", "roll", "purr", "fall"] + Animal.editable.map { "voice-\($0.rawValue)" }
 
     static func name(_ a: Act, _ animal: Animal) -> String? {
         switch a {
         case .leftPaw, .bothPaws: return "tap"
         case .rightPaw: return "tap2"
         case .roll, .purr, .fall: return a.rawValue
-        case .meow: return "voice-\(animal.rawValue)"
+        case .meow: return animal == .pack ? nil : "voice-\(animal.rawValue)"
         default: return nil
         }
     }
 
     private let queue = DispatchQueue(label: "sounds", qos: .userInteractive)   // waking the speakers must never stall the cat
     private var players: [String: [AVAudioPlayer]] = [:]
+    private var voicePlayer: AVAudioPlayer?
+    private var voiceOwner: ObjectIdentifier?
 
     func play(_ a: Act, _ animal: Animal, volume: Double) {
         guard let n = Self.name(a, animal) else { return }
         queue.async { _ = self.start(n, Float(volume)) }
+    }
+    /// Plays an external character-pack voice recording (.wav or .m4a), interrupting any previous voice clip.
+    func playVoice(_ url: URL, volume: Double, owner: ObjectIdentifier? = nil) {
+        queue.async {
+            self.voicePlayer?.stop()
+            self.voicePlayer = nil
+            self.voiceOwner = nil
+            guard let player = try? AVAudioPlayer(contentsOf: url) else { return }
+            player.volume = Float(volume)
+            if player.play() {
+                self.voicePlayer = player
+                self.voiceOwner = owner
+            }
+        }
+    }
+    func cancelVoice(ownedBy owner: ObjectIdentifier? = nil) {
+        queue.async {
+            guard owner == nil || self.voiceOwner == owner else { return }
+            self.voicePlayer?.stop()
+            self.voicePlayer = nil
+            self.voiceOwner = nil
+        }
     }
     /// For the tests: loads and plays every sound silently, and returns the ones that failed.
     func broken() -> [String] { queue.sync { Self.names.filter { !start($0, 0) } } }

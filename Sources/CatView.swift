@@ -9,6 +9,9 @@ private final class FXLayer: CALayer {
 /// Draws one live character. Used by the cursor overlay and by the big preview.
 final class CatView: NSView {
     private let metal = CAMetalLayer(), sticker = CALayer(), stickerShadow = CAShapeLayer(), fx = FXLayer()
+    private let surface = PackRenderer.Surface()
+    private var packMotion: PackMotion?
+    private var pair: (lead: CatView, guest: CatView)?
     private var fxShown = false
 
     override init(frame: NSRect) {
@@ -30,16 +33,69 @@ final class CatView: NSView {
         fx.frame = bounds; fx.contentsScale = k
     }
 
-    func render(_ a: Animator, _ s: Style, bones: Bool = false) {
+    func render(_ a: Animator, _ s: Style, bones: Bool = false, pack: CharacterPack? = nil) {
         guard bounds.width > 4 else { return }
         CATransaction.begin(); CATransaction.setDisableActions(true); defer { CATransaction.commit() }
         arrange()
+        let activePack = pack ?? CharacterPack.active
+        if s.isPack, let activePack, a.act == .meow, let line = a.activeVoice, line.paired,
+           s.characterID == line.number, activePack.byID[line.partner] != nil {
+            renderPair(a, s, line, pack: activePack, bones: bones)
+            return
+        }
+        if let pair {
+            pair.lead.removeFromSuperview(); pair.guest.removeFromSuperview()
+            self.pair = nil
+            fx.isHidden = false
+        }
+        if s.isPack, let activePack {
+            renderCharacter(a, s, pack: activePack, bones: bones)
+            return
+        }
+        packMotion = nil
         let f = buildRig(a.pose, style: s, heading: a.heading + a.spin, eyes: a.eyes, spinner: a.act == .loading ? frac(a.time * 1.1) : -1, time: a.time, wind: a.wind)
         let pic = s.animal == .picture
         metal.isHidden = pic; sticker.isHidden = !pic; stickerShadow.isHidden = !pic
         if pic { drawSticker(a, s) } else { Renderer.shared.draw(f, in: metal) }
-        let want = Effects.active(a) || (bones && !pic)
-        if want { fx.paint = { Effects.draw($0, a, f, s, bones: bones && !pic) }; fx.setNeedsDisplay(); fx.displayIfNeeded() }
+        effects(a, s, f, bones && !pic, pack: activePack)
+    }
+
+    private func renderCharacter(_ a: Animator, _ s: Style, pack: CharacterPack, bones: Bool) {
+        let renderer = PackRenderer.shared
+        guard let rig = renderer.rig(for: s.characterID, in: pack) else { return }
+        if packMotion == nil { packMotion = PackMotion() }
+        let frame = packMotion!.frame(a, rig, pack: pack, bones: bones)
+        metal.isHidden = false; sticker.isHidden = true; stickerShadow.isHidden = true
+        renderer.draw(frame, s, pack, surface, in: metal)
+        effects(a, s, frame.anchors, bones, pack: pack)
+    }
+
+    // Two independent depth buffers and poses share the audio clock, keeping the same baseline as solo mode.
+    private func renderPair(_ a: Animator, _ style: Style, _ line: VoiceLine, pack: CharacterPack, bones: Bool) {
+        if pair == nil {
+            let lead = CatView(frame: bounds), guest = CatView(frame: bounds)
+            addSubview(lead); addSubview(guest)
+            pair = (lead, guest)
+        }
+        guard let pair, let partnerChar = pack.byID[line.partner] else { return }
+        metal.isHidden = true; sticker.isHidden = true; stickerShadow.isHidden = true; fx.isHidden = true
+        let p = CGFloat(smooth(min(a.t, line.duration - a.t) / 0.19))
+        let scale = 1 - 0.14 * p
+        let width = bounds.width * scale, height = bounds.height * scale
+        let y = (bounds.height - height) * CGFloat(originU.y) / CGFloat(canvasH)
+        let x = (bounds.width - width) / 2
+        let spacing = bounds.width * 0.195
+        pair.lead.frame = CGRect(x: x - spacing * p, y: y, width: width, height: height)
+        pair.guest.frame = CGRect(x: x + spacing * (1.6 - 0.6 * p), y: y, width: width, height: height)
+        pair.guest.alphaValue = p
+        pair.lead.arrange(); pair.guest.arrange()
+        pair.lead.renderCharacter(a, style, pack: pack, bones: bones)
+        pair.guest.renderCharacter(a, Style.forPack(partnerChar, in: pack), pack: pack, bones: bones)
+    }
+
+    private func effects(_ a: Animator, _ s: Style, _ f: RigFrame, _ bones: Bool, pack: CharacterPack?) {
+        let want = Effects.active(a) || bones
+        if want { fx.paint = { Effects.draw($0, a, f, s, bones: bones, pack: pack) }; fx.setNeedsDisplay(); fx.displayIfNeeded() }
         else if fxShown { fx.paint = nil; fx.setNeedsDisplay(); fx.displayIfNeeded() }
         fx.zPosition = a.act == .play && sin(a.heading) > 0.1 ? -1 : 1      // a toy on the far side goes behind the cat
         fxShown = want

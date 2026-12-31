@@ -2,10 +2,12 @@ import AppKit
 
 /// Still pictures: gallery thumbnails, app icon, menu bar icon, test sheets.
 enum Still {
-    static func image(_ s: Style, act: Act = .idle, t: Float = 0, heading: Float = -2.3, scale: CGFloat = 2, crop: CGRect = CGRect(x: 0, y: 0, width: 240, height: 220), shadow: Float = 1, bones: Bool = false, tweak: ((inout Pose) -> Void)? = nil) -> CGImage? {
+    static func image(_ s: Style, act: Act = .idle, t: Float = 0, heading: Float = -2.3, scale: CGFloat = 2, crop: CGRect = CGRect(x: 0, y: 0, width: 240, height: 220), shadow: Float = 1, bones: Bool = false, pack: CharacterPack? = nil, tweak: ((inout Pose) -> Void)? = nil) -> CGImage? {
         let w = Int(crop.width * scale), h = Int(crop.height * scale)
         guard let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        let activePack = pack ?? CharacterPack.active
         let a = Animator(); a.heading = heading
+        if s.isPack, act == .meow, let activePack, let first = activePack.solos(s.characterID).first { a.activeVoice = first }
         if act == .walk { a.gait = 1.6 } else if act == .run { a.gait = 2.6 }
         a.play(act); a.seek(t)
         c.scaleBy(x: scale, y: scale); c.translateBy(x: -crop.minX, y: -crop.minY)
@@ -14,45 +16,74 @@ enum Still {
             c.draw(g, in: CGRect(x: 120 - 60, y: 46, width: 120, height: 120))
             return c.makeImage()
         }
+        if s.isPack {
+            guard let activePack, let rig = PackRenderer.shared.rig(for: s.characterID, in: activePack) else { return nil }
+            let frame = PackMotion().frame(a, rig, pack: activePack, bones: bones)
+            if let g = PackRenderer.shared.image(frame, s, activePack, crop: crop, scale: scale, shadow: shadow) { c.draw(g, in: crop) }
+            Effects.draw(c, a, frame.anchors, s, bones: bones, pack: activePack)
+            return c.makeImage()
+        }
         var p = a.pose; tweak?(&p)
         let f = buildRig(p, style: s, heading: heading + a.spin, eyes: a.eyes, spinner: act == .loading ? frac(t) : -1, time: t, shadow: shadow, wind: a.wind)
         if let g = Renderer.shared.image(f, crop: crop, scale: scale) { c.draw(g, in: crop) }
-        Effects.draw(c, a, f, s, bones: bones)
+        Effects.draw(c, a, f, s, bones: bones, pack: activePack)
         return c.makeImage()
     }
 
+    private static func portraitRect(_ s: Style, pack: CharacterPack?) -> CGRect {
+        let ch = pack?.byID[s.characterID]
+        let side = ch?.portraitSide ?? 72, top = ch?.portraitTop ?? 168
+        return CGRect(x: 120 - side / 2, y: top - side, width: side, height: side)
+    }
+
     /// Just the head, for icons.
-    static func head(_ s: Style, px: CGFloat) -> CGImage? {
+    static func head(_ s: Style, px: CGFloat, pack: CharacterPack? = nil) -> CGImage? {
+        let activePack = pack ?? CharacterPack.active
+        if s.isPack {
+            let rect = portraitRect(s, pack: activePack)
+            return image(s, heading: -1.57, scale: px / rect.width, crop: rect, shadow: 0, pack: activePack)
+        }
         if s.animal == .picture { return Sticker.image(s) }
         let tall: CGFloat = s.animal == .bunny ? 106 : 78, side = tall
-        return image(s, act: .sit, heading: -1.75, scale: px / side, crop: CGRect(x: 120 - side / 2, y: 58 + 34, width: side, height: side), shadow: 0) { $0.headPitch = 0.3; $0.headRoll = 0.1; $0.eyeOpen = 1; $0.earBack = 0 }
+        return image(s, act: .sit, heading: -1.75, scale: px / side, crop: CGRect(x: 120 - side / 2, y: 58 + 34, width: side, height: side), shadow: 0, pack: activePack) { $0.headPitch = 0.3; $0.headRoll = 0.1; $0.eyeOpen = 1; $0.earBack = 0 }
     }
 
     /// The head in a round badge. Its middle is the picture's middle, so text beside it lines up.
-    static func badge(_ s: Style, px: Int, look: Look = .now) -> CGImage? {
+    static func badge(_ s: Style, px: Int, look: Look = .now, pack: CharacterPack? = nil) -> CGImage? {
         guard let c = CGContext(data: nil, width: px, height: px, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        let activePack = pack ?? CharacterPack.active
         let r = CGRect(x: 0, y: 0, width: px, height: px); c.interpolationQuality = .high
         c.addEllipse(in: r); c.clip(); c.setFillColor(NSColor(hex: look.badge).cgColor); c.fill(r)
+        if s.isPack {
+            if let i = head(s, px: CGFloat(px), pack: activePack) { c.draw(i, in: r) }
+            return c.makeImage()
+        }
         if s.animal == .picture { if let i = Sticker.image(s) { c.draw(i, in: r.insetBy(dx: r.width * 0.12, dy: r.width * 0.12)) } }
         else {
             let side: CGFloat = s.animal == .bunny ? 124 : 96, y: CGFloat = s.animal == .bunny ? 78 : 74
-            if let i = image(s, act: .sit, heading: -1.75, scale: CGFloat(px) / side, crop: CGRect(x: 120 - side / 2, y: y, width: side, height: side), shadow: 0, tweak: { $0.headPitch = 0.3; $0.headRoll = 0.1; $0.eyeOpen = 1; $0.earBack = 0; $0.tailSide = 0; $0.tailUp = 0 }) { c.draw(i, in: r) }
+            if let i = image(s, act: .sit, heading: -1.75, scale: CGFloat(px) / side, crop: CGRect(x: 120 - side / 2, y: y, width: side, height: side), shadow: 0, pack: activePack, tweak: { $0.headPitch = 0.3; $0.headRoll = 0.1; $0.eyeOpen = 1; $0.earBack = 0; $0.tailSide = 0; $0.tailUp = 0 }) { c.draw(i, in: r) }
         }
         return c.makeImage()
     }
 
-    static func appIcon(_ s: Style, px: Int, look: Look = .now) -> CGImage? {
+    static func appIcon(_ s: Style, px: Int, look: Look = .now, pack: CharacterPack? = nil) -> CGImage? {
         guard let c = CGContext(data: nil, width: px, height: px, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        let activePack = pack ?? CharacterPack.active
         let S = CGFloat(px) / 1024; c.scaleBy(x: S, y: S); c.interpolationQuality = .high
         let r = CGRect(x: 100, y: 100, width: 824, height: 824), path = CGPath(roundedRect: r, cornerWidth: 186, cornerHeight: 186, transform: nil)
         c.saveGState(); c.setShadow(offset: CGSize(width: 0, height: -10 * S), blur: 24 * S, color: NSColor(white: 0, alpha: 0.3).cgColor); c.addPath(path); c.setFillColor(NSColor(hex: look.accentHex).cgColor); c.fillPath(); c.restoreGState()
         c.addPath(path); c.clip()
         let g = CGGradient(colorsSpace: nil, colors: [NSColor(hex: look.icon.0).cgColor, NSColor(hex: look.icon.1).cgColor] as CFArray, locations: nil)!
         c.drawLinearGradient(g, start: CGPoint(x: 0, y: 924), end: CGPoint(x: 0, y: 100), options: [])
+        if s.isPack {
+            let crop = portraitRect(s, pack: activePack).insetBy(dx: -4, dy: -4)
+            if let i = image(s, heading: -1.73, scale: 824 * S / crop.width, crop: crop, shadow: 0, pack: activePack) { c.draw(i, in: r) }
+            return c.makeImage()
+        }
         if s.animal == .picture { if let i = Sticker.image(s) { c.draw(i, in: r.insetBy(dx: 110, dy: 110)) } }
         else {
             let side: CGFloat = s.animal == .bunny ? 132 : 95
-            if let i = image(s, act: .sit, heading: -1.85, scale: 824 * S / side * 1, crop: CGRect(x: 120 - side / 2, y: 58 + 22, width: side, height: side), shadow: 0, tweak: { $0.headRoll = 0.1; $0.headPitch = 0.3; $0.tailSide = 0; $0.tailUp = 0; $0.eyeOpen = 1; $0.earBack = 0 }) { c.draw(i, in: r) }
+            if let i = image(s, act: .sit, heading: -1.85, scale: 824 * S / side * 1, crop: CGRect(x: 120 - side / 2, y: 58 + 22, width: side, height: side), shadow: 0, pack: activePack, tweak: { $0.headRoll = 0.1; $0.headPitch = 0.3; $0.tailSide = 0; $0.tailUp = 0; $0.eyeOpen = 1; $0.earBack = 0 }) { c.draw(i, in: r) }
         }
         return c.makeImage()
     }

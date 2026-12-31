@@ -1,0 +1,2 @@
+# Ensure shell scripts always check out with LF on Windows and macOS
+*.sh text eol=lf

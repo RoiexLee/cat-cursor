@@ -41,7 +41,11 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
-cp -R Sounds Languages "$APP/Contents/Resources/"; rm -f "$APP"/Contents/Resources/Languages/*.{py,md}(N)
+mkdir -p "$APP/Contents/Resources/Sounds" "$APP/Contents/Resources/Languages"
+for f in tap tap2 roll purr fall voice-cat voice-fox voice-bunny voice-bear voice-dog voice-picture; do
+  cp "Sounds/$f.wav" "$APP/Contents/Resources/Sounds/"
+done
+cp Languages/*.json "$APP/Contents/Resources/Languages/"
 codesign --force --deep --sign - -r='designated => identifier "local.catcursor"' "$APP"
 ditto -c -k --keepParent "$APP" build/Cat-Cursor.zip
 [[ "${1:-}" == "--no-install" ]] && { echo "Built: build/Cat-Cursor.zip"; exit 0; }

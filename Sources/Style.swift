@@ -2,7 +2,8 @@ import AppKit
 import simd
 
 enum Animal: String, Codable, CaseIterable, Identifiable {
-    case cat, fox, bunny, bear, dog, picture
+    case cat, fox, bunny, bear, dog, picture, pack
+    static var editable: [Animal] { allCases.filter { $0 != .pack } }
     var id: String { rawValue }
     var label: String { L("animal.\(rawValue)") }
     var word: String {
@@ -13,6 +14,7 @@ enum Animal: String, Codable, CaseIterable, Identifiable {
         case .bear: return "ROAR!"
         case .dog: return "WOOF!"
         case .picture: return "HEY!"
+        case .pack: return Style.defaultPackCheer
         }
     }
 }
@@ -57,7 +59,33 @@ struct Style: Codable, Identifiable, Equatable {
     var emoji = "🐸"
     var imageFile: String? = nil
     var hero: Power? = nil          // optional, so styles saved before heroes existed still open
+    var characterId: Int? = nil     // optional, for external 3D character pack slots/copies
+    var expression: String? = nil   // optional, fixed expression override for 3D character packs
     var power: Power { get { hero ?? .none } set { hero = newValue == .none ? nil : newValue } }
+
+    static let defaultPackCheer = "Yay!"
+    var isPack: Bool { animal == .pack }
+    var characterID: Int { characterId ?? 0 }
+    var characterSlot: String { "pack-\(characterID)" }
+    var isPackSlot: Bool { isPack && id == characterSlot }
+    var packExpression: PackExpression { PackExpression.parse(expression) }
+    func isFeatured(_ pack: CharacterPack?) -> Bool { isPack && pack != nil && characterID == pack!.featured }
+
+    static func forPack(_ c: PackCharacter, in pack: CharacterPack) -> Style {
+        var s = Style(
+            id: "pack-\(c.id)",
+            name: c.english,
+            animal: .pack,
+            fur: c.fur ?? c.color,
+            fur2: c.fur2 ?? c.color,
+            outline: "F5F3EE",
+            outlineWidth: 0.72,
+            accent: c.accent ?? c.color,
+            word: Self.defaultPackCheer
+        )
+        s.characterId = c.id
+        return s
+    }
 
     static let builtins: [Style] = [
         Style(id: "midnight"),
@@ -81,10 +109,41 @@ struct Style: Codable, Identifiable, Equatable {
         Style(id: "novahound", name: "Novahound", animal: .dog, pattern: .suit, fur: "FFF4E2", fur2: "0F8B8D", eye: "FFFFFF", pupil: "1B110B", pupilSize: 0.78, outline: "CDB79C", inner: "A86A3D", nose: true, accent: "FFC933", accessory: .cape, accessoryColor: "F0569A", word: "TA-DA!", hero: .stars),
     ]
     /// What people read. A style is saved with its English words, and words somebody typed are never translated.
-    var title: String { let b = Style.builtins.first { $0.id == id }; return b?.name == name ? L("style.\(id)") : name }
-    var says: String { Style.words[word].map { L("word.\($0)") } ?? word }
+    var title: String { titleFor(CharacterPack.active) }
+    var says: String { saysFor(CharacterPack.active) }
+    func titleFor(_ pack: CharacterPack?) -> String {
+        if isPack {
+            if let c = pack?.byID[characterID], name == c.english { return c.name }
+            return name
+        }
+        let b = Style.builtins.first { $0.id == id }
+        return b?.name == name ? L("style.\(id)") : name
+    }
+    func saysFor(_ pack: CharacterPack?) -> String {
+        if isPack {
+            if word == Self.defaultPackCheer {
+                if isFeatured(pack), let pack, let cheer = CharacterPack.localized(pack.manifest.cheer), !cheer.isEmpty { return cheer }
+                return L("sekai.cheer")
+            }
+            return word
+        }
+        return Style.words[word].map { L("word.\($0)") } ?? word
+    }
+    func moveLabel(_ a: Act, pack: CharacterPack?) -> String {
+        guard isPack else { return a.label }
+        switch a {
+        case .leftPaw: return L("pack.leftPaw")
+        case .rightPaw: return L("pack.rightPaw")
+        case .bothPaws: return L("pack.bothPaws")
+        case .purr: return L("pack.purr")
+        case .roll: return L("pack.roll")
+        case .fall: return L("pack.fall")
+        case .meow: return isFeatured(pack) ? saysFor(pack) : L("sekai.cheer")
+        default: return a.label
+        }
+    }
     private static let words = ["MEOW!": "meow", "YIP!": "yip", "SQUEAK!": "squeak", "ROAR!": "roar", "WOOF!": "woof", "HEY!": "hey", "RIBBIT!": "ribbit", "ZAP!": "zap", "FWOOSH!": "fwoosh", "BRRR!": "brrr", "BOOM!": "boom", "POOF!": "poof", "TA-DA!": "tada"]
-    var isBuiltin: Bool { Style.builtins.contains { $0.id == id } }
+    var isBuiltin: Bool { Style.builtins.contains { $0.id == id } || isPackSlot }
 
     static func random() -> Style {
         func hex(_ h: CGFloat, _ s: CGFloat, _ b: CGFloat) -> String { NSColor(hue: h.truncatingRemainder(dividingBy: 1), saturation: s, brightness: b, alpha: 1).hex }
