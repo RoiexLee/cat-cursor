@@ -55,8 +55,8 @@ jobs:
           path: Cat-Cursor-Windows.zip
 
   build-macos:
-    runs-on: macos-latest
-    timeout-minutes: 15
+    runs-on: macos-15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - name: Build macOS Universal Release
