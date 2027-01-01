@@ -236,7 +236,7 @@ static class PackHeaderButton
     }
 }
 
-/// Modal overlay inside Studio for browsing and searching pack characters by group.
+/// Modal overlay inside Studio for browsing and searching pack characters with clickable group tabs.
 sealed class PackRosterOverlay : Grid
 {
     readonly Window owner;
@@ -245,8 +245,11 @@ sealed class PackRosterOverlay : Grid
     readonly TextBox searchBox;
     readonly TextBlock countText;
     readonly Button clearBtn;
+    readonly StackPanel tabHost;
     readonly StackPanel listHost;
+    readonly ScrollViewer rightScroller;
     readonly Border emptyBox;
+    string selectedGroup;
     PackCharacter[] currentMatches = Array.Empty<PackCharacter>();
 
     public PackRosterOverlay(Window owner, Model model, Action onClose)
@@ -258,14 +261,16 @@ sealed class PackRosterOverlay : Grid
 
         var card = new Border
         {
-            Width = 768,
-            Height = 626,
+            MaxWidth = 860,
+            MaxHeight = 620,
+            Margin = new Thickness(20),
             CornerRadius = new CornerRadius(22),
             Background = Toy.B(Toy.Card(model)),
             BorderBrush = Toy.B("000000", 0.14),
             BorderThickness = new Thickness(1),
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center
+            ClipToBounds = true,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Stretch
         };
 
         var root = new DockPanel();
@@ -307,7 +312,7 @@ sealed class PackRosterOverlay : Grid
         searchBox = new TextBox
         {
             BorderThickness = new Thickness(0), Background = Brushes.Transparent, FontSize = 13,
-            VerticalContentAlignment = VerticalAlignment.Center, Width = 175
+            VerticalContentAlignment = VerticalAlignment.Center, Width = 165
         };
         var placeholder = new TextBlock
         {
@@ -354,20 +359,46 @@ sealed class PackRosterOverlay : Grid
         top.Children.Add(leftTitle);
 
         DockPanel.SetDock(top, Dock.Top); root.Children.Add(top);
-        var sep = new Border { Height = 1, Background = Toy.B("000000", 0.1), Margin = new Thickness(18, 0, 18, 0) };
+        var sep = new Border { Height = 1, Background = Toy.B("000000", 0.1) };
         DockPanel.SetDock(sep, Dock.Top); root.Children.Add(sep);
 
-        listHost = new StackPanel { Margin = new Thickness(18, 12, 18, 16) };
-        var scroller = new ScrollViewer { Content = listHost, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        // Two-column body: clickable group tabs on the left + 3-column character grid on the right
+        var body = new DockPanel();
+
+        tabHost = new StackPanel { Margin = new Thickness(10, 12, 10, 12) };
+        var leftRail = new Border
+        {
+            Width = 186,
+            Background = Toy.B("000000", 0.025),
+            BorderBrush = Toy.B("000000", 0.08),
+            BorderThickness = new Thickness(0, 0, 1, 0),
+            Child = new ScrollViewer
+            {
+                Content = tabHost,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+            }
+        };
+        DockPanel.SetDock(leftRail, Dock.Left); body.Children.Add(leftRail);
+
+        listHost = new StackPanel { Margin = new Thickness(16, 12, 14, 16) };
+        rightScroller = new ScrollViewer
+        {
+            Content = listHost,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+        };
         emptyBox = new Border
         {
             Visibility = Visibility.Collapsed,
             Child = new TextBlock { Text = Lang.L("sekai.empty"), FontSize = 14, Foreground = Toy.B(Toy.Soft(model)), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
         };
-        var bodyGrid = new Grid();
-        bodyGrid.Children.Add(scroller);
-        bodyGrid.Children.Add(emptyBox);
-        root.Children.Add(bodyGrid);
+        var rightGrid = new Grid();
+        rightGrid.Children.Add(rightScroller);
+        rightGrid.Children.Add(emptyBox);
+        body.Children.Add(rightGrid);
+
+        root.Children.Add(body);
 
         card.Child = root;
         Children.Add(card);
@@ -381,70 +412,188 @@ sealed class PackRosterOverlay : Grid
         onClose();
     }
 
+    void SwitchGroup(string group)
+    {
+        selectedGroup = group;
+        if (!string.IsNullOrEmpty(searchBox.Text)) searchBox.Text = "";
+        else Rebuild();
+        rightScroller.ScrollToTop();
+    }
+
+    static List<(string name, List<PackCharacter> members)> GroupByOrder(IEnumerable<PackCharacter> chars)
+    {
+        var groups = new List<(string name, List<PackCharacter> members)>();
+        foreach (var c in chars)
+        {
+            int idx = groups.FindIndex(g => g.name == c.Group);
+            if (idx >= 0) groups[idx].members.Add(c);
+            else groups.Add((c.Group, new List<PackCharacter> { c }));
+        }
+        return groups;
+    }
+
     void Rebuild()
     {
+        tabHost.Children.Clear();
         listHost.Children.Clear();
         var pack = model.Pack;
         if (pack == null) { countText.Text = "0"; emptyBox.Visibility = Visibility.Visible; return; }
 
+        var allGroups = GroupByOrder(pack.Characters);
+        if (selectedGroup != null && !allGroups.Any(g => g.name == selectedGroup)) selectedGroup = null;
+
+        int activeId = model.Current.IsPack ? model.Current.CharacterId : 0;
+        PackCharacter activeChar = activeId > 0 && pack.ById.TryGetValue(activeId, out var ac) ? ac : null;
+        string activeGroup = activeChar?.Group;
+
         var terms = (searchBox.Text ?? "").Split(new[] { ' ', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
-        IEnumerable<PackCharacter> filtered = pack.Characters;
-        if (terms.Length > 0)
+        bool searching = terms.Length > 0;
+
+        IEnumerable<PackCharacter> matched = pack.Characters;
+        if (searching)
         {
-            filtered = filtered.Where(c =>
+            matched = matched.Where(c =>
             {
                 var labels = new List<string> { c.Chinese, c.Japanese, c.English, c.Group };
                 if (c.UnitSearchNames != null) labels.AddRange(c.UnitSearchNames);
                 return terms.All(term => term == c.Id.ToString() || labels.Any(l => l != null && l.IndexOf(term, StringComparison.OrdinalIgnoreCase) >= 0));
             });
         }
-        currentMatches = filtered.ToArray();
+        var searchMatches = matched.ToArray();
+
+        // Build left group tabs
+        bool allSelected = searching || selectedGroup == null;
+        tabHost.Children.Add(MakeGroupTab(Lang.L("sekai.all"), searching ? searchMatches.Length : pack.Characters.Length, allSelected, null, () => SwitchGroup(null)));
+
+        foreach (var grp in allGroups)
+        {
+            string gName = grp.name;
+            int cnt = searching ? searchMatches.Count(c => c.Group == gName) : grp.members.Count;
+            bool isSel = !searching && selectedGroup == gName;
+            string dotHex = activeGroup == gName ? activeChar.Color : null;
+            tabHost.Children.Add(MakeGroupTab(gName, cnt, isSel, dotHex, () => SwitchGroup(gName), searching && cnt == 0));
+        }
+
+        // Filter characters for right pane
+        currentMatches = searching || selectedGroup == null
+            ? searchMatches
+            : searchMatches.Where(c => c.Group == selectedGroup).ToArray();
         countText.Text = currentMatches.Length.ToString();
         emptyBox.Visibility = currentMatches.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
 
-        // Preserve manifest group order
-        var groups = new List<(string name, List<PackCharacter> members)>();
-        foreach (var c in currentMatches)
+        var shownGroups = GroupByOrder(currentMatches);
+        bool showHeaders = shownGroups.Count > 1 || selectedGroup != null;
+        foreach (var grp in shownGroups)
         {
-            int idx = groups.FindIndex(g => g.name == c.Group);
-            if (idx >= 0) groups[idx].members.Add(c);
-            else groups.Add((c.Group, new List<PackCharacter> { c }));
-        }
-
-        int activeId = model.Current.IsPack ? model.Current.CharacterId : 0;
-        foreach (var grp in groups)
-        {
-            var row = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
-            var gLabel = new TextBlock
+            if (showHeaders)
             {
-                Text = grp.name.Replace("×", "×\n"), Width = 122, FontSize = 12.5, FontWeight = FontWeights.Bold,
-                Foreground = Toy.B(Toy.Soft(model)), TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 14, 10, 0)
-            };
-            DockPanel.SetDock(gLabel, Dock.Left); row.Children.Add(gLabel);
+                var hdr = new DockPanel { Margin = new Thickness(2, listHost.Children.Count == 0 ? 0 : 10, 2, 7) };
+                var badge = new TextBlock
+                {
+                    Text = grp.members.Count.ToString(),
+                    FontSize = 11, FontWeight = FontWeights.SemiBold,
+                    Foreground = Toy.B(Toy.Soft(model)),
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                DockPanel.SetDock(badge, Dock.Right); hdr.Children.Add(badge);
+                hdr.Children.Add(new TextBlock
+                {
+                    Text = grp.name,
+                    FontSize = 12.5, FontWeight = FontWeights.Bold,
+                    Foreground = Toy.B(Toy.Soft(model)),
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+                listHost.Children.Add(hdr);
+            }
 
-            var grid = new UniformGrid { Columns = 4, Margin = new Thickness(0, 0, -6, 0) };
+            var grid = new UniformGrid { Columns = 4, Margin = new Thickness(0, 0, -7, 4) };
             foreach (var c in grp.members) grid.Children.Add(MakeTile(c, c.Id == activeId));
-            row.Children.Add(grid);
-            listHost.Children.Add(row);
+            listHost.Children.Add(grid);
         }
+    }
+
+    UIElement MakeGroupTab(string label, int count, bool selected, string dotHex, Action onClick, bool dimmed = false)
+    {
+        var row = new DockPanel { VerticalAlignment = VerticalAlignment.Center };
+        var countPill = new Border
+        {
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(6, 1, 6, 1),
+            Margin = new Thickness(6, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Background = selected ? Toy.B(Toy.Ink(model), 0.16) : Toy.B("000000", 0.06),
+            Child = new TextBlock
+            {
+                Text = count.ToString(),
+                FontSize = 10.5,
+                FontWeight = FontWeights.Bold,
+                Foreground = selected ? Toy.B(Toy.Ink(model)) : Toy.B(Toy.Soft(model))
+            }
+        };
+        DockPanel.SetDock(countPill, Dock.Right); row.Children.Add(countPill);
+
+        if (!string.IsNullOrEmpty(dotHex))
+        {
+            var dot = new Border
+            {
+                Width = 7, Height = 7, CornerRadius = new CornerRadius(3.5),
+                Margin = new Thickness(0, 0, 7, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Background = selected ? Toy.B(Toy.Ink(model)) : Toy.B(dotHex)
+            };
+            DockPanel.SetDock(dot, Dock.Left); row.Children.Add(dot);
+        }
+
+        row.Children.Add(new TextBlock
+        {
+            Text = label.Replace("×", "×\n"),
+            FontSize = 12,
+            FontWeight = selected ? FontWeights.Bold : FontWeights.SemiBold,
+            Foreground = selected ? Toy.B(Toy.Ink(model)) : Toy.B("111111", dimmed ? 0.4 : 1.0),
+            TextWrapping = TextWrapping.Wrap,
+            MaxHeight = 36,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+
+        var box = new Border
+        {
+            CornerRadius = new CornerRadius(11),
+            Padding = new Thickness(10, 8, 8, 8),
+            Background = selected ? Toy.B(Toy.Accent(model)) : Brushes.Transparent,
+            Child = row
+        };
+        var btn = new Button
+        {
+            Style = Toy.Get("bare"),
+            Content = box,
+            Margin = new Thickness(0, 0, 0, 4),
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            ToolTip = label
+        };
+        btn.MouseEnter += (o, e) => { if (!selected) box.Background = Toy.B("000000", 0.055); };
+        btn.MouseLeave += (o, e) => { if (!selected) box.Background = Brushes.Transparent; };
+        btn.Click += (o, e) => onClick();
+        AutomationProperties.SetName(btn, label);
+        return btn;
     }
 
     UIElement MakeTile(PackCharacter c, bool selected)
     {
-        var avatar = new Grid { Width = 44, Height = 44, Margin = new Thickness(0, 0, 6, 0) };
+        var avatar = new Grid { Width = 40, Height = 40, Margin = new Thickness(0, 0, 6, 0) };
         avatar.Children.Add(new Border
         {
-            Width = 44, Height = 44, CornerRadius = new CornerRadius(22), Background = Toy.B(c.Color, 0.2), ClipToBounds = true,
-            Child = new Image { Source = PackImages.Portrait(c), Width = 42, Height = 42, Stretch = Stretch.Uniform }
+            Width = 40, Height = 40, CornerRadius = new CornerRadius(20), Background = Toy.B(c.Color, 0.2), ClipToBounds = true,
+            Child = new Image { Source = PackImages.Portrait(c), Width = 38, Height = 38, Stretch = Stretch.Uniform }
         });
         if (selected)
         {
             avatar.Children.Add(new Border
             {
-                Width = 16, Height = 16, CornerRadius = new CornerRadius(8), Background = Toy.B(Toy.Accent(model)),
+                Width = 15, Height = 15, CornerRadius = new CornerRadius(7.5), Background = Toy.B(Toy.Accent(model)),
                 BorderBrush = Brushes.White, BorderThickness = new Thickness(1.5),
                 HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom,
-                Child = new TextBlock { Text = "✓", FontSize = 9.5, FontWeight = FontWeights.Bold, Foreground = Toy.B(Toy.Ink(model)), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
+                Child = new TextBlock { Text = "✓", FontSize = 9, FontWeight = FontWeights.Bold, Foreground = Toy.B(Toy.Ink(model)), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
             });
         }
 
@@ -453,23 +602,27 @@ sealed class PackRosterOverlay : Grid
         textCol.Children.Add(new TextBlock
         {
             Text = parts[0], FontSize = 12, FontWeight = selected ? FontWeights.Bold : FontWeights.SemiBold,
-            Foreground = Toy.B("111111"), TextWrapping = TextWrapping.Wrap, MaxHeight = 32
+            Foreground = Toy.B("111111"), TextTrimming = TextTrimming.CharacterEllipsis
         });
         if (parts.Length > 1)
-            textCol.Children.Add(new TextBlock { Text = parts[1], FontSize = 10.5, FontWeight = FontWeights.Bold, Foreground = Toy.B(Toy.Soft(model)) });
+            textCol.Children.Add(new TextBlock { Text = parts[1], FontSize = 10, FontWeight = FontWeights.Bold, Foreground = Toy.B(Toy.Soft(model)), TextTrimming = TextTrimming.CharacterEllipsis });
 
         var content = new DockPanel { VerticalAlignment = VerticalAlignment.Center };
         DockPanel.SetDock(avatar, Dock.Left); content.Children.Add(avatar); content.Children.Add(textCol);
 
         var border = new Border
         {
-            Height = 52, CornerRadius = new CornerRadius(12), Padding = new Thickness(6, 3, 6, 3),
+            Height = 52, CornerRadius = new CornerRadius(12), Padding = new Thickness(6, 4, 6, 4),
             Background = Toy.B(Toy.Tile(model)),
             BorderBrush = selected ? Toy.B(Toy.Accent(model)) : Brushes.Transparent,
             BorderThickness = new Thickness(2),
             Child = content
         };
-        var btn = new Button { Style = Toy.Get("bare"), Content = border, Margin = new Thickness(0, 0, 6, 6), ToolTip = c.Name + " · " + c.Group };
+        var btn = new Button
+        {
+            Style = Toy.Get("bare"), Content = border, Margin = new Thickness(0, 0, 7, 7),
+            HorizontalContentAlignment = HorizontalAlignment.Stretch, ToolTip = c.Name + " · " + c.Group
+        };
         btn.MouseEnter += (o, e) => { if (!selected) border.BorderBrush = Toy.B(Toy.Accent(model), 0.5); };
         btn.MouseLeave += (o, e) => { if (!selected) border.BorderBrush = Brushes.Transparent; };
         btn.Click += (o, e) => Select(c);

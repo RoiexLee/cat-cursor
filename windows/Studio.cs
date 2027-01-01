@@ -191,7 +191,17 @@ sealed class Studio : Window
         var d = new Microsoft.Win32.SaveFileDialog { FileName = "my-language.json", Filter = "JSON|*.json" }; if (d.ShowDialog(this) != true) return;
         Try(() => { System.IO.File.WriteAllText(d.FileName, Lang.Template()); System.Diagnostics.Process.Start("explorer.exe", "/select,\"" + d.FileName + "\""); Tell(L("language.created")); });
     }
-    void Play(Act a) { act = a; Colours(); if (a == Act.play) anim.toys = Toys.Read(model.set.toy); anim.play(a, true); }
+    void Play(Act a)
+    {
+        act = a; Colours();
+        if (a == Act.play)
+        {
+            anim.activePack = model.Pack;
+            anim.toys = Toys.Read(model.set.toy);
+            anim.packPropWanted = Toys.ReadPackPropId(model.set.toy);
+        }
+        anim.play(a, true);
+    }
     void Preview(Act a)
     {
         if (a != Act.meow && anim.act == Act.meow) Sounds.CancelVoice(anim);
@@ -319,7 +329,8 @@ sealed class Studio : Window
             AutomationProperties.SetName(tabs[i], tabLabel); AutomationProperties.SetItemStatus(tabs[i], i == open ? L("state.on") : "");
         }
         string voiceKey = isPack ? $"{s.CharacterId}:{model.ActiveVoice?.RawValue}:{model.VoiceEnabled}" : "";
-        string need = open == 5 ? $"cursor {model.set.look} {isPack} {s.IsFeatured(model.Pack)}" :
+        string propKey = model.Pack != null ? $"{model.Pack.Root}:{model.Pack.Props.Length}:{s.CharacterId}:{s.accent}" : "";
+        string need = open == 5 ? $"cursor {model.set.look} {isPack} {s.IsFeatured(model.Pack)} {propKey}" :
             isPack ? $"pack {model.set.look} {model.Pack.Root} {voiceKey}" :
             $"{open} {model.set.look} {s.animal} {s.pattern == Pattern.solid} {s.accessory == Accessory.none}";
         if (need != form)
@@ -458,13 +469,15 @@ sealed class Studio : Window
 
     void CursorForm()
     {
-        var c = model.set; PlaySlider vol = null; PlaySwitch dot = null;
+        var c = model.set; PlaySlider vol = null; PlaySwitch hideArr = null, dot = null, hideTyp = null;
         PlaySlider Level(string t, string bit, double lo, double hi, Func<double> get, Action<double> put) => Slide(t, bit, lo, hi, s => get(), v => { put(v); model.SaveSoon(); });
         void Line() => side.Children.Add(new Border { Height = 1, Background = Toy.B("000000", 0.1), Margin = new Thickness(0, 4, 0, 12) });
         Level(L("cursor.size"), "size", 36, 150, () => c.size, v => c.size = v); Level(L("cursor.opacity"), "opacity", 0.3, 1, () => c.opacity, v => c.opacity = v); Line(); ToyTiles(); Line();
-        Check(L("cursor.hideArrow"), () => c.hidePointer, v => { c.hidePointer = v; dot.IsEnabled = v; model.SaveSoon(); });
-        dot = Check(L("cursor.dot"), () => c.showDot, v => { c.showDot = v; model.SaveSoon(); }); dot.IsEnabled = c.hidePointer;
-        Check(L("cursor.typing"), () => c.hideTyping, v => { c.hideTyping = v; model.SaveSoon(); }); Check(L("cursor.naps"), () => c.naps, v => { c.naps = v; model.SaveSoon(); }); Line();
+        Check(L("cursor.perch"), () => c.perch, v => { c.perch = v; hideArr.IsEnabled = !v; dot.IsEnabled = !v && c.hidePointer; hideTyp.IsEnabled = !v; model.SaveSoon(); });
+        hideArr = Check(L("cursor.hideArrow"), () => c.hidePointer, v => { c.hidePointer = v; dot.IsEnabled = !c.perch && v; model.SaveSoon(); }); hideArr.IsEnabled = !c.perch;
+        dot = Check(L("cursor.dot"), () => c.showDot, v => { c.showDot = v; model.SaveSoon(); }); dot.IsEnabled = !c.perch && c.hidePointer;
+        hideTyp = Check(L("cursor.typing"), () => c.hideTyping, v => { c.hideTyping = v; model.SaveSoon(); }); hideTyp.IsEnabled = !c.perch;
+        Check(L("cursor.naps"), () => c.naps, v => { c.naps = v; model.SaveSoon(); }); Line();
         bool isPack = model.Current.IsPack && model.Pack != null;
         if (isPack) Check(L("pack.voice"), () => model.VoiceEnabled, v => { model.VoiceEnabled = v; vol.IsEnabled = c.sounds || model.VoiceEnabled; model.Sound(Act.meow); });
         Check(L("cursor.sounds"), () => c.sounds, v => { c.sounds = v; vol.IsEnabled = c.sounds || model.VoiceEnabled; model.SaveSoon(); model.Sound(isPack ? Act.leftPaw : Act.meow); });
@@ -487,13 +500,38 @@ sealed class Studio : Window
 
     void ToyTiles()
     {
+        var pack = model.Pack;
+        if (pack != null && pack.Props.Length > 0)
+        {
+            var cur = model.Current;
+            int charId = cur.IsPack ? cur.CharacterId : 0;
+            string tintHex = charId > 0 && pack.ById.TryGetValue(charId, out var ch) ? ch.Color : cur.accent;
+            var pGrid = new UniformGrid { Columns = 3 };
+            foreach (var prop in pack.Props)
+            {
+                var captured = prop;
+                string rawVal = Toys.PackPrefix + captured.Id;
+                string name = captured.Name;
+                var l = new TextBlock { Text = name, FontSize = 10.5, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap };
+                var p = new StackPanel();
+                p.Children.Add(new Image { Source = Source(Toys.PropPicture(pack, captured, charId, tintHex, 92)), Width = 46, Height = 46 });
+                p.Children.Add(l);
+                var f = new Border { CornerRadius = new CornerRadius(10), Padding = new Thickness(3, 4, 3, 5), Child = p };
+                var b = Bare(f, () => { model.set.toy = rawVal; model.SaveSoon(); Play(Act.play); Fill(); });
+                b.Tag = "tile"; b.Margin = new Thickness(0, 0, 6, 6); AutomationProperties.SetName(b, L("toy.packGroup") + ": " + name);
+                pGrid.Children.Add(b);
+                updates.Add(s => { bool on = string.Equals(model.set.toy, rawVal, StringComparison.Ordinal); f.Background = Toy.B(on ? Toy.Accent(model) : Toy.Tile(model)); l.Foreground = on ? Ink : Dark; l.FontWeight = on ? FontWeights.Bold : FontWeights.Normal; AutomationProperties.SetItemStatus(b, on ? L("state.on") : ""); });
+            }
+            Row(L("toy.packGroup"), pGrid); pGrid.Margin = new Thickness(0, 0, -6, 6);
+        }
+
         var grid = new UniformGrid { Columns = 3 };
         foreach (Plaything k in Enum.GetValues(typeof(Plaything)))
         {
             string name = L("toy." + k); var l = new TextBlock { Text = name, FontSize = 10.5, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap }; var p = new StackPanel(); p.Children.Add(new Image { Source = Source(Toys.Picture(k, 92)), Width = 46, Height = 46 }); p.Children.Add(l);
             var f = new Border { CornerRadius = new CornerRadius(10), Padding = new Thickness(3, 4, 3, 5), Child = p }; var b = Bare(f, () => { model.set.toy = k.ToString(); model.SaveSoon(); if (k != Plaything.none) Play(Act.play); Fill(); });     // show it at once
             b.Tag = "tile"; b.Margin = new Thickness(0, 0, 6, 6); AutomationProperties.SetName(b, L("toy.title") + ": " + name); grid.Children.Add(b);
-            updates.Add(s => { bool on = Toys.Read(model.set.toy) == k; f.Background = Toy.B(on ? Toy.Accent(model) : Toy.Tile(model)); l.Foreground = on ? Ink : Dark; l.FontWeight = on ? FontWeights.Bold : FontWeights.Normal; AutomationProperties.SetItemStatus(b, on ? L("state.on") : ""); });
+            updates.Add(s => { bool on = Toys.ReadPackPropId(model.set.toy) == null && Toys.Read(model.set.toy) == k; f.Background = Toy.B(on ? Toy.Accent(model) : Toy.Tile(model)); l.Foreground = on ? Ink : Dark; l.FontWeight = on ? FontWeights.Bold : FontWeights.Normal; AutomationProperties.SetItemStatus(b, on ? L("state.on") : ""); });
         }
         Row(L("toy.title"), grid); grid.Margin = new Thickness(0, 0, -6, 6); Note(L("toy.note"));
     }

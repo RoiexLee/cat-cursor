@@ -38,6 +38,22 @@ sealed class PackCharacter
     public string ImagePath(string name) => Path.Combine(Directory, name + ".png");
 }
 
+enum PackPropKind { cheer, ball, plush, @float }
+
+sealed class PackProp
+{
+    public string Id;
+    public PackPropKind Kind;
+    public Dictionary<string, string> Names;
+    public string Image;
+    public string Glow;
+    public bool TintByCharacter;
+    public string PerCharacter;
+    public float Scale = 1f;
+
+    public string Name => CharacterPack.Localized(Names) ?? Id;
+}
+
 sealed class PackRig
 {
     public struct Joint { public string Name; public int Parent; public V3 Pivot; }
@@ -208,10 +224,11 @@ sealed class PackRig
     }
 }
 
-/// Validates and indexes one external Character Pack v1 directory.
+/// Validates and indexes one external Character Pack v1/v2 directory.
 sealed class CharacterPack
 {
     static readonly Regex Hex6 = new Regex("^[0-9a-fA-F]{6}$", RegexOptions.Compiled);
+    static readonly Regex PropIdRx = new Regex("^[A-Za-z0-9_-]{1,32}$", RegexOptions.Compiled);
     static readonly string[] ImageNames = { "body", "eye", "mouth", "eye_mask", "portrait", "thumb" };
     static readonly byte[] PngSig = { 137, 80, 78, 71, 13, 10, 26, 10 };
 
@@ -220,6 +237,8 @@ sealed class CharacterPack
     public int Featured { get; private set; }
     public PackCharacter[] Characters { get; private set; }
     public Dictionary<int, PackCharacter> ById { get; private set; }
+    public PackProp[] Props { get; private set; } = Array.Empty<PackProp>();
+    public Dictionary<string, PackProp> PropsById { get; private set; } = new Dictionary<string, PackProp>(StringComparer.Ordinal);
     public Dictionary<string, string> Cheer, Shortcut, Reactions;
     public VoiceLine[] Lines { get; private set; }
     public Dictionary<string, VoiceLine> VoicesByFile { get; private set; }
@@ -227,6 +246,24 @@ sealed class CharacterPack
 
     public VoiceLine DefaultTake => Solos(Featured)[0];
     public PackCharacter FeaturedCharacter => ById[Featured];
+
+    public PackProp FindProp(string id) => !string.IsNullOrEmpty(id) && PropsById.TryGetValue(id, out var p) ? p : null;
+    public PackProp DefaultBallProp() => Props.FirstOrDefault(p => p.Kind == PackPropKind.ball);
+
+    public string PropImagePath(PackProp prop, int characterId)
+    {
+        if (prop == null) return null;
+        if (!string.IsNullOrEmpty(prop.PerCharacter) && characterId > 0)
+        {
+            string rel = prop.PerCharacter.Replace("{id}", characterId.ToString(CultureInfo.InvariantCulture));
+            string cand = SafeResolveRelative(Root, rel, throwOnBad: false);
+            if (cand != null && File.Exists(cand)) return cand;
+        }
+        return SafeResolveRelative(Root, prop.Image, throwOnBad: false);
+    }
+
+    public string PropGlowPath(PackProp prop) =>
+        prop == null || string.IsNullOrEmpty(prop.Glow) ? null : SafeResolveRelative(Root, prop.Glow, throwOnBad: false);
 
     public IReadOnlyList<VoiceLine> Solos(int id) => byRole[id][0];
     public IReadOnlyList<VoiceLine> Dialogue(int id, int partner) =>
@@ -380,12 +417,63 @@ sealed class CharacterPack
             ids.Add(id);
         }
 
-        if (pack.Format != 1 || cast.Count < 1 || cast.Count > 256 || ids.Count != cast.Count ||
+        if ((pack.Format != 1 && pack.Format != 2) || cast.Count < 1 || cast.Count > 256 || ids.Count != cast.Count ||
             !ids.Contains(pack.Featured) || !pack.Cheer.TryGetValue("en", out var enCheer) || string.IsNullOrEmpty(enCheer))
             throw new PackError("Invalid pack format, featured character, cheer or duplicate character IDs.");
 
         pack.Characters = cast.ToArray();
         pack.ById = cast.ToDictionary(c => c.Id);
+
+        // Optional v2 custom props (fully backwards-compatible with v1 packs)
+        if (m.TryGetValue("props", out var propsObj) && propsObj != null)
+        {
+            var propsRaw = AsList(propsObj, "pack.json.props");
+            if (propsRaw.Length > 32) throw new PackError("Too many props in pack.json (max 32).");
+            var propList = new List<PackProp>(propsRaw.Length);
+            var propIds = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var item in propsRaw)
+            {
+                var pd = AsDict(item, "prop");
+                string pid = ReqStr(pd, "id", "prop");
+                if (!PropIdRx.IsMatch(pid) || !propIds.Add(pid)) throw new PackError($"Invalid or duplicate prop id: {pid}");
+                string kindStr = ReqStr(pd, "kind", "prop");
+                PackPropKind kind;
+                if (kindStr == "cheer") kind = PackPropKind.cheer;
+                else if (kindStr == "ball") kind = PackPropKind.ball;
+                else if (kindStr == "plush") kind = PackPropKind.plush;
+                else if (kindStr == "float") kind = PackPropKind.@float;
+                else throw new PackError($"Unsupported prop kind '{kindStr}' for prop {pid}.");
+                var names = ReqStringMap(pd, "names", "prop");
+                if (!names.TryGetValue("en", out var enName) || string.IsNullOrEmpty(enName))
+                    throw new PackError($"Missing English name for prop {pid}.");
+                string img = ReqStr(pd, "image", "prop");
+                string glow = OptStr(pd, "glow");
+                string perChar = OptStr(pd, "perCharacter");
+                bool tint = pd.TryGetValue("tintByCharacter", out var tv) && tv is bool tb && tb;
+                float sc = OptFloat(pd, "scale") ?? 1f;
+                if (sc < 0.4f || sc > 2.2f) throw new PackError($"Invalid scale for prop {pid}.");
+
+                CheckPng(SafeResolveRelative(root, img, throwOnBad: true), 16_000_000, 2048);
+                if (!string.IsNullOrEmpty(glow)) CheckPng(SafeResolveRelative(root, glow, throwOnBad: true), 16_000_000, 2048);
+                if (!string.IsNullOrEmpty(perChar))
+                {
+                    if (!perChar.Contains("{id}")) throw new PackError($"perCharacter template for prop {pid} must contain {{id}}.");
+                    SafeResolveRelative(root, perChar.Replace("{id}", "1"), throwOnBad: true);
+                    foreach (var ch in cast)
+                    {
+                        string pcPath = SafeResolveRelative(root, perChar.Replace("{id}", ch.Id.ToString(CultureInfo.InvariantCulture)), throwOnBad: true);
+                        if (File.Exists(pcPath)) CheckPng(pcPath, 16_000_000, 2048);
+                    }
+                }
+                propList.Add(new PackProp
+                {
+                    Id = pid, Kind = kind, Names = names, Image = img, Glow = glow,
+                    TintByCharacter = tint, PerCharacter = perChar, Scale = sc
+                });
+            }
+            pack.Props = propList.ToArray();
+            pack.PropsById = propList.ToDictionary(x => x.Id, StringComparer.Ordinal);
+        }
 
         CheckDir(Path.Combine(root, "Models"));
         CheckDir(Path.Combine(root, "Voices"));
@@ -568,15 +656,39 @@ sealed class CharacterPack
         return fi.Length;
     }
     public static byte[] ReadBytes(string path, int limit) { CheckFileSize(path, limit); return File.ReadAllBytes(path); }
-    static void CheckPng(string path)
+    static string SafeResolveRelative(string root, string rel, bool throwOnBad)
     {
-        CheckFileSize(path, 32_000_000);
+        if (string.IsNullOrWhiteSpace(rel) || rel.IndexOf(':') >= 0 || rel.StartsWith("/", StringComparison.Ordinal) || rel.StartsWith("\\", StringComparison.Ordinal))
+        {
+            if (throwOnBad) throw new PackError($"Unsafe pack relative path: {rel}");
+            return null;
+        }
+        var parts = rel.Split(new[] { '/', '\\' }, StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length == 0 || parts.Any(p => p == ".." || p == "."))
+        {
+            if (throwOnBad) throw new PackError($"Unsafe pack relative path: {rel}");
+            return null;
+        }
+        string fullRoot = Path.GetFullPath(root);
+        if (!fullRoot.EndsWith(Path.DirectorySeparatorChar.ToString(), StringComparison.Ordinal)) fullRoot += Path.DirectorySeparatorChar;
+        string combined = Path.GetFullPath(Path.Combine(fullRoot, string.Join(Path.DirectorySeparatorChar.ToString(), parts)));
+        if (!combined.StartsWith(fullRoot, StringComparison.OrdinalIgnoreCase))
+        {
+            if (throwOnBad) throw new PackError($"Pack path escapes root: {rel}");
+            return null;
+        }
+        return combined;
+    }
+
+    static void CheckPng(string path, int maxBytes = 32_000_000, uint maxDim = 4096)
+    {
+        CheckFileSize(path, maxBytes);
         byte[] hdr = new byte[24];
         using (var fs = File.OpenRead(path)) if (fs.Read(hdr, 0, 24) < 24) throw new PackError($"Invalid PNG at {path}.");
         for (int i = 0; i < 8; i++) if (hdr[i] != PngSig[i]) throw new PackError($"Invalid PNG signature at {path}.");
         if (Encoding.ASCII.GetString(hdr, 12, 4) != "IHDR") throw new PackError($"Invalid PNG header at {path}.");
         uint w = BE32(hdr, 16), h = BE32(hdr, 20);
-        if (w < 1 || w > 4096 || h < 1 || h > 4096) throw new PackError($"Oversized PNG ({w}x{h}) at {path}.");
+        if (w < 1 || w > maxDim || h < 1 || h > maxDim) throw new PackError($"Oversized PNG ({w}x{h}) at {path}.");
     }
 
     static JavaScriptSerializer Json() => new JavaScriptSerializer { MaxJsonLength = 64 * 1024 * 1024, RecursionLimit = 64 };

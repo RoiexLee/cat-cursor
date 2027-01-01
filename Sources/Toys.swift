@@ -91,7 +91,12 @@ enum Plaything: String, CaseIterable, Identifiable {
     func happy(_ t: Float) -> Bool { switch self { case .mouse: let u = fmod(t, 5.6); return u > 3.2 && u < 4.6; case .fish: let u = fmod(t, 6.4); return u > 2.6 && u < 5.3; default: return false } }
 
     // ---- drawings
-    static func draw(_ c: CGContext, _ a: Animator) {
+    static func draw(_ c: CGContext, _ a: Animator, _ style: Style? = nil, pack: CharacterPack? = nil) {
+        let activePack = pack ?? CharacterPack.active
+        if let activePack, let prop = activePack.findProp(a.activePackProp) {
+            drawPackProp(c, a, style, pack: activePack, prop: prop)
+            return
+        }
         let s = a.toy.spot(a.toyTime), h = a.heading, k = CGFloat(a.toyShow)
         func on(_ v: V3) -> CGPoint { CGPoint(x: 120 + CGFloat(v.x * cos(h) - v.y * sin(h)), y: 58 + CGFloat((v.x * sin(h) + v.y * cos(h)) * 0.42 + v.z * 0.9075)) }
         let p = on(s.p), low = on(V3(s.p.x, s.p.y, 0)), far = max(0.4, 1 - CGFloat(s.p.z) / 90)
@@ -102,6 +107,121 @@ enum Plaything: String, CaseIterable, Identifiable {
                 func at(_ q: CGFloat) -> CGPoint { CGPoint(x: p.x + (top.x - p.x) * q * q, y: p.y + (top.y - p.y) * q) }; c.move(to: at(f)); c.addLine(to: at(g)); c.strokePath() }
         }
         c.saveGState(); c.translateBy(x: p.x, y: p.y); c.scaleBy(x: k * (s.back ? -1 : 1), y: k); c.rotate(by: CGFloat(s.turn) * (cos(h) <= 0 ? -1 : 1)); a.toy.paint(c, CGFloat(a.toyTime)); c.restoreGState()
+    }
+
+    static func drawPropSprite(_ c: CGContext, pack: CharacterPack, imageURL: URL?, glowURL: URL?, tintHex: String, tintBody: Bool, size: CGFloat, haloRadius: CGFloat = 0, haloAlpha: CGFloat = 0, haloY: CGFloat = 0) {
+        let tint = NSColor(hex: tintHex.isEmpty ? Look.now.accentHex : tintHex)
+        if haloRadius > 0.5, haloAlpha > 0.01,
+           let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                                 colors: [tint.withAlphaComponent(haloAlpha).cgColor, tint.withAlphaComponent(0).cgColor] as CFArray,
+                                 locations: [0, 1]) {
+            c.saveGState()
+            c.drawRadialGradient(grad, startCenter: CGPoint(x: 0, y: haloY), startRadius: 0,
+                                 endCenter: CGPoint(x: 0, y: haloY), endRadius: haloRadius, options: [])
+            c.restoreGState()
+        }
+
+        func drawCG(_ img: CGImage, tinted: Bool, alpha: CGFloat) {
+            let aspect = img.height > 0 ? CGFloat(img.width) / CGFloat(img.height) : 1
+            let w = aspect >= 1 ? size : size * aspect
+            let h = aspect >= 1 ? size / aspect : size
+            let rect = CGRect(x: -w / 2, y: -h / 2, width: w, height: h)
+            c.saveGState()
+            c.interpolationQuality = .high
+            c.setAlpha(alpha)
+            if tinted {
+                c.clip(to: rect, mask: img)
+                c.setFillColor(tint.cgColor)
+                c.fill(rect)
+            } else {
+                c.draw(img, in: rect)
+            }
+            c.restoreGState()
+        }
+
+        if let imageURL, let cg = pack.cachedCGImage(imageURL) {
+            drawCG(cg, tinted: tintBody && glowURL == nil, alpha: 1)
+        }
+        if let glowURL, let cg = pack.cachedCGImage(glowURL) {
+            drawCG(cg, tinted: tintBody, alpha: 0.95)
+            if tintBody { drawCG(cg, tinted: false, alpha: 0.28) }
+        }
+    }
+
+    private static func drawPackProp(_ c: CGContext, _ a: Animator, _ style: Style?, pack: CharacterPack, prop: PackProp) {
+        let k = CGFloat(a.toyShow)
+        guard k >= 0.02 else { return }
+        let t = a.toyTime, h = a.heading
+        let charID = (style?.isPack == true) ? (style?.characterID ?? 0) : 0
+        let tintHex = (charID > 0 ? pack.byID[charID]?.color : nil) ?? style?.accent ?? Look.now.accentHex
+        let imgURL = pack.propImageURL(prop, characterID: charID)
+        let glowURL = pack.propGlowURL(prop)
+        func on(_ v: V3) -> CGPoint { CGPoint(x: 120 + CGFloat(v.x * cos(h) - v.y * sin(h)), y: 58 + CGFloat((v.x * sin(h) + v.y * cos(h)) * 0.42 + v.z * 0.9075)) }
+        func shadow(_ v: V3, _ width: CGFloat) {
+            let low = on(V3(v.x, v.y, 0)), far = max(0.38, 1 - CGFloat(v.z) / 95)
+            c.saveGState()
+            c.setFillColor(NSColor(white: 0, alpha: 0.15 * k * far).cgColor)
+            c.fillEllipse(in: CGRect(x: low.x - width / 2 * far + 2, y: low.y - 4, width: width * far, height: 6.5 * far))
+            c.restoreGState()
+        }
+
+        let sc = CGFloat(prop.scaleFactor)
+        switch prop.kind {
+        case .cheer:
+            let beat = 7.2 * t, w = sin(beat), hop = abs(w) * 7
+            let zBase: Float = style?.isPack == true ? 69 : 46
+            let sz: CGFloat = 35 * sc
+            let haloA = CGFloat(0.34 + 0.18 * abs(w))
+            for side in [Float(1), -1] {
+                let p = on(V3(22, side * 30, zBase + hop))
+                let ang = CGFloat(side * 0.36 + 0.42 * w)
+                c.saveGState()
+                c.translateBy(x: p.x, y: p.y); c.scaleBy(x: k, y: k); c.rotate(by: ang)
+                drawPropSprite(c, pack: pack, imageURL: imgURL, glowURL: glowURL, tintHex: tintHex, tintBody: prop.tint, size: sz, haloRadius: sz * 0.65, haloAlpha: haloA, haloY: sz * 0.18)
+                c.restoreGState()
+            }
+        case .plush:
+            let u = frac(t / 1.15), hop = u < 0.45 ? sin(u / 0.45 * .pi) : 0
+            let v = V3(34, 34 + 4 * sin(t * 1.4), 15 + 10 * hop)
+            shadow(v, 24 * sc)
+            let p = on(v)
+            c.saveGState()
+            c.translateBy(x: p.x, y: p.y); c.scaleBy(x: k, y: k); c.rotate(by: CGFloat(sin(t * 2.8) * 0.12))
+            drawPropSprite(c, pack: pack, imageURL: imgURL, glowURL: glowURL, tintHex: tintHex, tintBody: prop.tint, size: 34 * sc)
+            c.restoreGState()
+        case .float:
+            let v = V3(38 + 4 * sin(t * 2.2), 16 * sin(t * 1.8), 54 + 9 * sin(t * 3.0))
+            shadow(v, 20 * sc)
+            let p = on(v), sz: CGFloat = 28 * sc
+            c.saveGState()
+            c.translateBy(x: p.x, y: p.y); c.scaleBy(x: k, y: k); c.rotate(by: CGFloat(sin(t * 1.8 + 0.8) * 0.24))
+            drawPropSprite(c, pack: pack, imageURL: imgURL, glowURL: glowURL, tintHex: tintHex, tintBody: prop.tint, size: sz, haloRadius: sz * 0.58, haloAlpha: 0.24)
+            c.restoreGState()
+        case .ball:
+            let sp = Plaything.yarn.spot(t)
+            shadow(sp.p, 21 * sc)
+            let p = on(sp.p), sz: CGFloat = 26 * sc
+            c.saveGState()
+            c.translateBy(x: p.x, y: p.y); c.scaleBy(x: k, y: k); c.rotate(by: CGFloat(sp.turn) * (cos(h) <= 0 ? -1 : 1))
+            drawPropSprite(c, pack: pack, imageURL: imgURL, glowURL: glowURL, tintHex: tintHex, tintBody: prop.tint, size: sz, haloRadius: sz * 0.5, haloAlpha: prop.tint ? 0.25 : 0)
+            c.restoreGState()
+        }
+    }
+
+    static func propPicture(pack: CharacterPack, prop: PackProp, characterID: Int, tintHex: String, side: CGFloat) -> NSImage {
+        NSImage(size: NSSize(width: side, height: side), flipped: false) { r in
+            guard let c = NSGraphicsContext.current?.cgContext else { return false }
+            let one = r.width / 38
+            c.translateBy(x: side / 2, y: side / 2)
+            c.scaleBy(x: one, y: one)
+            if prop.kind == .cheer { c.rotate(by: -0.28) }
+            let haloR: CGFloat = (prop.kind == .cheer || prop.tint) ? 16 : 0
+            let haloA: CGFloat = prop.kind == .cheer ? 0.36 : (prop.tint ? 0.24 : 0)
+            drawPropSprite(c, pack: pack, imageURL: pack.propImageURL(prop, characterID: characterID),
+                           glowURL: pack.propGlowURL(prop), tintHex: tintHex, tintBody: prop.tint,
+                           size: 31, haloRadius: haloR, haloAlpha: haloA, haloY: prop.kind == .cheer ? 4 : 0)
+            return true
+        }
     }
     /// One toy around (0, 0), about 26 units wide.
     func paint(_ c: CGContext, _ t: CGFloat) {

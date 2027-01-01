@@ -98,14 +98,14 @@ def make_mesh_bytes(joint_index: int = 0) -> bytes:
     return bytes(buf)
 
 
-def build_valid_pack(root: Path, char_id: int = 101) -> None:
+def build_valid_pack(root: Path, char_id: int = 101, version: int = 1, include_props: bool = False) -> None:
     model_dir = root / "Models" / str(char_id)
     voices_dir = root / "Voices"
     model_dir.mkdir(parents=True, exist_ok=True)
     voices_dir.mkdir(parents=True, exist_ok=True)
 
     manifest = {
-        "format": 1,
+        "format": version,
         "featured": char_id,
         "characters": [
             {
@@ -123,6 +123,28 @@ def build_valid_pack(root: Path, char_id: int = 101) -> None:
         ],
         "cheer": {"en": "Yay!", "zh-Hans": "太棒了！", "ja": "やったー！"},
     }
+    if include_props:
+        props_dir = root / "Props"
+        props_dir.mkdir(parents=True, exist_ok=True)
+        (props_dir / "stick.png").write_bytes(make_png(16, 16, (255, 255, 255, 255)))
+        (props_dir / "stick-glow.png").write_bytes(make_png(16, 16, (255, 255, 255, 200)))
+        (props_dir / "orb.png").write_bytes(make_png(16, 16, (100, 220, 255, 255)))
+        manifest["props"] = [
+            {
+                "id": "stick",
+                "kind": "cheer",
+                "names": {"en": "Glowstick", "zh-Hans": "应援棒"},
+                "image": "Props/stick.png",
+                "glow": "Props/stick-glow.png",
+                "tintByCharacter": True,
+            },
+            {
+                "id": "orb",
+                "kind": "ball",
+                "names": {"en": "Crystal", "zh-Hans": "音符水晶"},
+                "image": "Props/orb.png",
+            },
+        ]
     (root / "pack.json").write_text(json.dumps(manifest), encoding="utf-8")
 
     sample = {
@@ -205,13 +227,13 @@ def main() -> int:
         env = os.environ.copy()
         env["CATCURSOR_DIR"] = str(tmp_path / "settings")
 
-        # 1. Valid folder
+        # 1. Valid v1 folder (backwards compatibility)
         valid_dir = tmp_path / "valid.cursorpack"
         build_valid_pack(valid_dir)
         r = run_check(exe, valid_dir, env)
         check(
-            "valid pack folder passes",
-            r.returncode == 0 and "Pack OK: characters=1, solos=1, duets=0" in r.stdout,
+            "valid v1 pack folder passes",
+            r.returncode == 0 and "Pack OK: format=v1, characters=1, props=0, solos=1, duets=0" in r.stdout,
             f"rc={r.returncode} out={r.stdout.strip()!r} err={r.stderr.strip()!r}",
         )
 
@@ -221,7 +243,7 @@ def main() -> int:
         r = run_check(exe, valid_zip, env)
         check(
             "valid pack zip passes",
-            r.returncode == 0 and "Pack OK: characters=1, solos=1, duets=0" in r.stdout,
+            r.returncode == 0 and "Pack OK: format=v1, characters=1, props=0, solos=1, duets=0" in r.stdout,
             f"rc={r.returncode} out={r.stdout.strip()!r} err={r.stderr.strip()!r}",
         )
 
@@ -231,9 +253,29 @@ def main() -> int:
         r = run_check(exe, wrapped_zip, env)
         check(
             "wrapped pack zip passes",
-            r.returncode == 0 and "Pack OK: characters=1, solos=1, duets=0" in r.stdout,
+            r.returncode == 0 and "Pack OK: format=v1, characters=1, props=0, solos=1, duets=0" in r.stdout,
             f"rc={r.returncode} out={r.stdout.strip()!r} err={r.stderr.strip()!r}",
         )
+
+        # 3b. Valid v2 pack with custom props
+        v2_dir = tmp_path / "valid-v2.cursorpack"
+        build_valid_pack(v2_dir, version=2, include_props=True)
+        r = run_check(exe, v2_dir, env)
+        check(
+            "valid v2 pack with props passes",
+            r.returncode == 0 and "Pack OK: format=v2, characters=1, props=2, solos=1, duets=0" in r.stdout,
+            f"rc={r.returncode} out={r.stdout.strip()!r} err={r.stderr.strip()!r}",
+        )
+
+        # 3c. Prop path traversal must fail
+        bad_prop_dir = tmp_path / "bad-prop-traversal"
+        build_valid_pack(bad_prop_dir, version=2, include_props=True)
+        mpath = bad_prop_dir / "pack.json"
+        mdata = json.loads(mpath.read_text(encoding="utf-8"))
+        mdata["props"][0]["image"] = "../escape.png"
+        mpath.write_text(json.dumps(mdata), encoding="utf-8")
+        r = run_check(exe, bad_prop_dir, env)
+        check("prop path traversal rejected", r.returncode != 0, f"rc={r.returncode}")
 
         # 4. Missing pack.json must fail
         empty_dir = tmp_path / "missing-manifest"

@@ -43,6 +43,25 @@ struct PackCharacter: Identifiable, Hashable, Decodable {
     }
 }
 
+enum PackPropKind: String, Decodable, Hashable {
+    case cheer, ball, plush, float
+}
+
+struct PackProp: Identifiable, Hashable, Decodable {
+    let id: String
+    let kind: PackPropKind
+    let names: [String: String]
+    let image: String
+    let glow: String?
+    let tintByCharacter: Bool?
+    let perCharacter: String?
+    let scale: Float?
+
+    var name: String { CharacterPack.localized(names) ?? id }
+    var tint: Bool { tintByCharacter ?? false }
+    var scaleFactor: Float { scale ?? 1 }
+}
+
 struct PackRig: Decodable {
     struct Joint: Decodable {
         let name: String, parent: Int, pivot: V3
@@ -138,11 +157,12 @@ struct PackRig: Decodable {
     }
 }
 
-/// Runtime-loaded Character Pack v1 instance. Supports hot-loading folders or .zip archives and clean unloading.
+/// Runtime-loaded Character Pack v1/v2 instance. Supports hot-loading folders or .zip archives and clean unloading.
 final class CharacterPack: Equatable {
     struct Manifest: Decodable {
         let format, featured: Int
         let characters: [PackCharacter]
+        let props: [PackProp]?
         let cheer: [String: String]
         let shortcut, reactions: [String: String]?
     }
@@ -153,14 +173,39 @@ final class CharacterPack: Equatable {
     let manifest: Manifest
     let lines: [VoiceLine]
     let byID: [Int: PackCharacter]
+    let props: [PackProp]
+    let propsByID: [String: PackProp]
     let voicesByFile: [String: VoiceLine]
     private let byRole: [Int: [Int: [VoiceLine]]]
+    private let imageLock = NSLock()
     private var images: [URL: NSImage] = [:]
+    private var cgImages: [URL: CGImage] = [:]
 
     var featured: Int { manifest.featured }
     var characters: [PackCharacter] { manifest.characters }
     var featuredCharacter: PackCharacter { byID[featured]! }
     var defaultTake: VoiceLine { solos(featured)[0] }
+
+    func findProp(_ id: String?) -> PackProp? {
+        guard let id, !id.isEmpty else { return nil }
+        return propsByID[id]
+    }
+    var defaultBallProp: PackProp? { props.first { $0.kind == .ball } }
+
+    func propImageURL(_ prop: PackProp, characterID: Int) -> URL? {
+        if let template = prop.perCharacter, characterID > 0 {
+            let rel = template.replacingOccurrences(of: "{id}", with: String(characterID))
+            if let cand = try? Self.safeRelativeURL(root, rel), FileManager.default.fileExists(atPath: cand.path) {
+                return cand
+            }
+        }
+        return try? Self.safeRelativeURL(root, prop.image)
+    }
+
+    func propGlowURL(_ prop: PackProp) -> URL? {
+        guard let glow = prop.glow, !glow.isEmpty else { return nil }
+        return try? Self.safeRelativeURL(root, glow)
+    }
 
     static func == (lhs: CharacterPack, rhs: CharacterPack) -> Bool { lhs.root == rhs.root }
 
@@ -180,10 +225,19 @@ final class CharacterPack: Equatable {
         root.appendingPathComponent("Voices/" + line.filename)
     }
     func cachedImage(_ url: URL) -> NSImage {
+        imageLock.lock(); defer { imageLock.unlock() }
         if let hit = images[url] { return hit }
         let img = NSImage(contentsOf: url) ?? NSImage()
         images[url] = img
         return img
+    }
+    func cachedCGImage(_ url: URL) -> CGImage? {
+        imageLock.lock(); defer { imageLock.unlock() }
+        if let hit = cgImages[url] { return hit }
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let cg = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
+        cgImages[url] = cg
+        return cg
     }
 
     /// Resolves a chosen folder, transparently entering a single wrapper subfolder if it contains pack.json.
@@ -278,10 +332,38 @@ final class CharacterPack: Equatable {
         }
         manifest = try json.decode(Manifest.self, from: Self.read(metadata, limit: 1_000_000))
         let cast = manifest.characters, ids = Set(cast.map(\.id))
-        guard manifest.format == 1, (1...256).contains(cast.count), ids.count == cast.count,
+        guard (manifest.format == 1 || manifest.format == 2), (1...256).contains(cast.count), ids.count == cast.count,
               ids.contains(manifest.featured), manifest.cheer["en"]?.isEmpty == false else {
             throw PackError("Invalid pack format, featured character, cheer or duplicate character IDs.")
         }
+
+        // Optional v2 custom props (fully backwards-compatible with v1 packs)
+        let declaredProps = manifest.props ?? []
+        guard declaredProps.count <= 32 else { throw PackError("Too many props in pack.json (max 32).") }
+        var seenPropIDs = Set<String>()
+        for prop in declaredProps {
+            guard prop.id.wholeMatch(of: #/[A-Za-z0-9_-]{1,32}/#) != nil, seenPropIDs.insert(prop.id).inserted else {
+                throw PackError("Invalid or duplicate prop id: \(prop.id)")
+            }
+            guard prop.names["en"]?.isEmpty == false else { throw PackError("Missing English name for prop \(prop.id).") }
+            guard (0.4...2.2).contains(prop.scaleFactor) else { throw PackError("Invalid scale for prop \(prop.id).") }
+            try Self.checkPng(try Self.safeRelativeURL(self.root, prop.image), limit: 16_000_000, maxDim: 2048)
+            if let glow = prop.glow, !glow.isEmpty {
+                try Self.checkPng(try Self.safeRelativeURL(self.root, glow), limit: 16_000_000, maxDim: 2048)
+            }
+            if let perChar = prop.perCharacter, !perChar.isEmpty {
+                guard perChar.contains("{id}") else { throw PackError("perCharacter template for prop \(prop.id) must contain {id}.") }
+                _ = try Self.safeRelativeURL(self.root, perChar.replacingOccurrences(of: "{id}", with: "1"))
+                for c in cast {
+                    let cand = try Self.safeRelativeURL(self.root, perChar.replacingOccurrences(of: "{id}", with: String(c.id)))
+                    if FileManager.default.fileExists(atPath: cand.path) {
+                        try Self.checkPng(cand, limit: 16_000_000, maxDim: 2048)
+                    }
+                }
+            }
+        }
+        self.props = declaredProps
+        self.propsByID = Dictionary(uniqueKeysWithValues: declaredProps.map { ($0.id, $0) })
         for name in ["Models", "Voices"] + cast.map({ "Models/\($0.id)" }) {
             let dir = self.root.appendingPathComponent(name, isDirectory: true)
             let info = try dir.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
@@ -348,6 +430,31 @@ final class CharacterPack: Equatable {
                     throw PackError("Audio format or duration mismatch in \(line.filename).")
                 }
             }
+        }
+    }
+
+    static func safeRelativeURL(_ root: URL, _ rel: String) throws -> URL {
+        guard !rel.isEmpty, !rel.hasPrefix("/"), !rel.hasPrefix("\\"), !rel.contains(":") else {
+            throw PackError("Unsafe pack relative path: \(rel)")
+        }
+        let parts = rel.split(whereSeparator: { $0 == "/" || $0 == "\\" }).map(String.init)
+        guard !parts.isEmpty, !parts.contains(".."), !parts.contains(".") else {
+            throw PackError("Unsafe pack relative path: \(rel)")
+        }
+        let base = root.standardizedFileURL.resolvingSymlinksInPath()
+        let full = parts.reduce(base) { $0.appendingPathComponent($1) }.standardizedFileURL
+        let prefix = base.path.hasSuffix("/") ? base.path : base.path + "/"
+        guard full.path.hasPrefix(prefix) else { throw PackError("Pack path escapes root: \(rel)") }
+        return full
+    }
+
+    static func checkPng(_ url: URL, limit: Int = 32_000_000, maxDim: Int = 4096) throws {
+        _ = try Self.fileSize(url, limit: limit)
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let w = props[kCGImagePropertyPixelWidth] as? Int, (1...maxDim).contains(w),
+              let h = props[kCGImagePropertyPixelHeight] as? Int, (1...maxDim).contains(h) else {
+            throw PackError("Invalid or oversized image at \(url.path).")
         }
     }
 

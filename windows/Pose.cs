@@ -79,7 +79,30 @@ sealed class Animator
     public VoiceLine activeVoice;
     float blinkAt = 2, twitchAt = 3;
     public Plaything toys = Plaything.yarn, toy = Plaything.yarn;     // what it may play with, and the toy in use
+    public string packPropWanted, activePackProp;
+    public CharacterPack activePack;
     public float toyTime, toyShow;      // it pops in, and shrinks away when play stops
+
+    public void PickToy(CharacterPack pack = null)
+    {
+        var p = pack ?? activePack;
+        if (!string.IsNullOrEmpty(packPropWanted))
+        {
+            if (p != null && p.FindProp(packPropWanted) != null) { activePackProp = packPropWanted; toy = Plaything.yarn; return; }
+            activePackProp = null;
+            toy = Plaything.yarn;
+            return;
+        }
+        if (toys == Plaything.any && p != null && p.Props.Length > 0)
+        {
+            int idx = Math.Min(p.Props.Length - 1, (int)random(0, p.Props.Length));
+            activePackProp = p.Props[idx].Id;
+            toy = Plaything.yarn;
+            return;
+        }
+        activePackProp = null;
+        toy = toys.Pick();
+    }
 
     public float? Duration => act == Act.meow && activeVoice != null ? activeVoice.Duration : act.Duration();
     public bool finished => Duration is float d && t >= d;
@@ -96,7 +119,7 @@ sealed class Animator
         else if (a == Act.stretch || a == Act.wake) motion.squash += 1;
         act = a; t = 0;
         if (a == Act.roll) rollAngle = 0;
-        if (a == Act.play) toy = toys.Pick();
+        if (a == Act.play) PickToy();
     }
     public void seek(float x) { t = x; toyTime = x; toyShow = act == Act.play ? 1 : 0; time = x; phase = x * gait; rollAngle = x * rollSpeed; pose = target(); motion = default; }
 

@@ -59,11 +59,12 @@ struct PackHeaderButton: View {
     }
 }
 
-/// Modal roster overlay for browsing and searching pack characters by group.
+/// Modal roster overlay for browsing and searching pack characters with clickable group tabs.
 struct CharacterPicker: View {
     @ObservedObject var model: Model
     @Binding var isPresented: Bool
     @State private var query = ""
+    @State private var selectedGroup: String? = nil
     @FocusState private var searching: Bool
 
     private struct Group: Identifiable {
@@ -98,27 +99,36 @@ struct CharacterPicker: View {
 
     var body: some View {
         if let pack = model.pack {
-            let results = matches(in: pack), look = model.look
+            let look = model.look
+            let isSearching = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let searchMatches = matches(in: pack)
+            let allGroups = groups(pack.characters)
+            let activeChar = model.current.isPack ? pack.byID[model.current.characterID] : nil
+            let visibleChars = isSearching || selectedGroup == nil
+                ? searchMatches
+                : searchMatches.filter { $0.group == selectedGroup }
+            let shownGroups = groups(visibleChars)
+
             ZStack {
                 Color.black.opacity(0.24).ignoresSafeArea().onTapGesture { isPresented = false }
                 VStack(spacing: 0) {
                     HStack(spacing: 10) {
                         Text(L("sekai.choose")).font(.system(size: 18, weight: .bold))
-                        Text(String(results.count)).font(.system(size: 12, weight: .bold, design: .rounded))
+                        Text(String(visibleChars.count)).font(.system(size: 12, weight: .bold, design: .rounded))
                             .foregroundStyle(look.ink).padding(.horizontal, 8).frame(height: 21)
                             .background(look.accent, in: Capsule())
                         Spacer()
                         HStack(spacing: 6) {
                             Image(systemName: "magnifyingglass").foregroundStyle(look.soft)
                             TextField(L("sekai.search"), text: $query).textFieldStyle(.plain).focused($searching)
-                                .onSubmit { if results.count == 1, let c = results.first { select(c) } }
+                                .onSubmit { if visibleChars.count == 1, let c = visibleChars.first { select(c) } }
                             if !query.isEmpty {
                                 Button { query = ""; searching = true } label: {
                                     Image(systemName: "xmark.circle.fill").foregroundStyle(look.soft)
                                 }.accessibilityLabel(L("sekai.clear"))
                             }
                         }
-                        .font(.system(size: 13)).padding(.horizontal, 11).frame(width: 210, height: 32)
+                        .font(.system(size: 13)).padding(.horizontal, 11).frame(width: 196, height: 32)
                         .background(.white, in: Capsule())
                         .overlay(Capsule().strokeBorder(look.accent.opacity(searching ? 0.55 : 0.2)))
 
@@ -137,35 +147,131 @@ struct CharacterPicker: View {
                                 .frame(width: 30, height: 30).background(.black.opacity(0.06), in: Circle())
                         }.accessibilityLabel(L("sekai.close")).keyboardShortcut(.cancelAction)
                     }.padding(.horizontal, 18).padding(.vertical, 14)
-                    Divider().padding(.horizontal, 18)
-                    if results.isEmpty {
-                        Label(L("sekai.empty"), systemImage: "magnifyingglass")
-                            .font(.system(size: 14, weight: .medium)).foregroundStyle(look.soft)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else {
+
+                    Divider()
+
+                    HStack(spacing: 0) {
+                        // Left clickable group tab rail
                         ScrollView {
-                            VStack(spacing: 8) {
-                                ForEach(groups(results)) { group in
-                                    HStack(alignment: .top, spacing: 10) {
-                                        Text(group.id.replacingOccurrences(of: "×", with: "×\n")).font(.system(size: 12.5, weight: .bold, design: .rounded))
-                                            .foregroundStyle(look.soft).lineLimit(3).minimumScaleFactor(0.85)
-                                            .frame(width: 122, alignment: .leading).padding(.top, 14).accessibilityAddTraits(.isHeader)
-                                        LazyVGrid(columns: Array(repeating: GridItem(.fixed(142), spacing: 7), count: 4), spacing: 7) {
-                                            ForEach(group.members) { c in
-                                                CharacterTile(character: c, pack: pack, look: look, selected: model.current.isPack && model.current.characterID == c.id) { select(c) }
+                            VStack(spacing: 4) {
+                                GroupTabButton(
+                                    title: L("sekai.all"),
+                                    count: isSearching ? searchMatches.count : pack.characters.count,
+                                    selected: isSearching || selectedGroup == nil,
+                                    dotColor: nil,
+                                    dimmed: false,
+                                    look: look
+                                ) {
+                                    selectedGroup = nil
+                                    query = ""
+                                }
+                                ForEach(allGroups) { grp in
+                                    let count = isSearching
+                                        ? searchMatches.filter { $0.group == grp.id }.count
+                                        : grp.members.count
+                                    let dot = activeChar?.group == grp.id ? activeChar.map { Color.hex($0.color) } : nil
+                                    GroupTabButton(
+                                        title: grp.id,
+                                        count: count,
+                                        selected: !isSearching && selectedGroup == grp.id,
+                                        dotColor: dot,
+                                        dimmed: isSearching && count == 0,
+                                        look: look
+                                    ) {
+                                        selectedGroup = grp.id
+                                        query = ""
+                                    }
+                                }
+                            }.padding(10)
+                        }
+                        .frame(width: 186)
+                        .background(.black.opacity(0.025))
+                        .scrollIndicators(.hidden)
+
+                        Divider()
+
+                        // Right 3-column character grid
+                        if visibleChars.isEmpty {
+                            Label(L("sekai.empty"), systemImage: "magnifyingglass")
+                                .font(.system(size: 14, weight: .medium)).foregroundStyle(look.soft)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        } else {
+                            ScrollView {
+                                VStack(alignment: .leading, spacing: 12) {
+                                    ForEach(shownGroups) { group in
+                                        VStack(alignment: .leading, spacing: 7) {
+                                            if shownGroups.count > 1 || selectedGroup != nil {
+                                                HStack {
+                                                    Text(group.id).font(.system(size: 12.5, weight: .bold, design: .rounded))
+                                                        .foregroundStyle(look.soft).lineLimit(1)
+                                                    Spacer()
+                                                    Text(String(group.members.count)).font(.system(size: 11, weight: .semibold, design: .rounded))
+                                                        .foregroundStyle(look.soft)
+                                                }.padding(.horizontal, 2).accessibilityAddTraits(.isHeader)
+                                            }
+                                            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 7), count: 4), spacing: 7) {
+                                                ForEach(group.members) { c in
+                                                    CharacterTile(character: c, pack: pack, look: look, selected: model.current.isPack && model.current.characterID == c.id) { select(c) }
+                                                }
                                             }
                                         }
                                     }
-                                }
-                            }.padding(.horizontal, 18).padding(.vertical, 12)
-                        }.scrollBounceBehavior(.basedOnSize).scrollIndicators(.hidden)
+                                }.padding(.horizontal, 16).padding(.vertical, 12)
+                            }
+                            .id(selectedGroup ?? "__all__")
+                            .scrollBounceBehavior(.basedOnSize).scrollIndicators(.hidden)
+                        }
                     }
                 }
-                .frame(width: 768, height: 618).foregroundStyle(.black).buttonStyle(.plain)
+                .frame(maxWidth: 860, maxHeight: 620)
+                .foregroundStyle(.black).buttonStyle(.plain)
                 .background(RoundedRectangle(cornerRadius: 22).fill(look.card)
                     .shadow(color: .black.opacity(0.14), radius: 22, y: 8))
+                .clipShape(RoundedRectangle(cornerRadius: 22))
+                .padding(20)
             }.onAppear { searching = true }
         }
+    }
+}
+
+private struct GroupTabButton: View {
+    let title: String
+    let count: Int
+    let selected: Bool
+    let dotColor: Color?
+    let dimmed: Bool
+    let look: Look
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                if let dotColor {
+                    Circle().fill(selected ? look.ink : dotColor).frame(width: 7, height: 7)
+                }
+                Text(title.replacingOccurrences(of: "×", with: "×\n"))
+                    .font(.system(size: 12, weight: selected ? .bold : .semibold))
+                    .foregroundStyle(selected ? look.ink : Color.black.opacity(dimmed ? 0.4 : 1))
+                    .lineLimit(2).multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text(String(count))
+                    .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                    .foregroundStyle(selected ? look.ink : look.soft)
+                    .padding(.horizontal, 6).padding(.vertical, 1)
+                    .background((selected ? look.ink.opacity(0.16) : Color.black.opacity(0.06)), in: Capsule())
+            }
+            .padding(.horizontal, 10).padding(.vertical, 8)
+            .background(
+                RoundedRectangle(cornerRadius: 11)
+                    .fill(selected ? look.accent : hovering ? Color.black.opacity(0.055) : Color.clear)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 11))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
@@ -182,21 +288,22 @@ private struct CharacterTile: View {
         let shape = RoundedRectangle(cornerRadius: 12)
         let labels = character.name.components(separatedBy: " · ")
         Button(action: pick) {
-            HStack(spacing: 5) {
-                Image(nsImage: character.portrait(in: pack)).resizable().scaledToFit().frame(width: 44, height: 44)
+            HStack(spacing: 6) {
+                Image(nsImage: character.portrait(in: pack)).resizable().scaledToFit().frame(width: 40, height: 40)
                     .background(tint.opacity(0.19)).clipShape(Circle())
                     .overlay(alignment: .bottomTrailing) {
                         if selected {
-                            Image(systemName: "checkmark").font(.system(size: 9, weight: .heavy))
-                                .foregroundStyle(look.ink).frame(width: 16, height: 16)
+                            Image(systemName: "checkmark").font(.system(size: 8.5, weight: .heavy))
+                                .foregroundStyle(look.ink).frame(width: 15, height: 15)
                                 .background(look.accent, in: Circle()).overlay(Circle().stroke(.white, lineWidth: 1.5))
                         }
                     }
                 VStack(alignment: .leading, spacing: 1) {
                     Text(labels[0]).font(.system(size: 12, weight: selected ? .bold : .semibold))
-                        .lineLimit(2).minimumScaleFactor(0.78)
+                        .lineLimit(1).minimumScaleFactor(0.76)
                     if labels.count == 2 {
-                        Text(labels[1]).font(.system(size: 10.5, weight: .bold, design: .rounded)).foregroundStyle(look.soft)
+                        Text(labels[1]).font(.system(size: 10, weight: .bold, design: .rounded))
+                            .foregroundStyle(look.soft).lineLimit(1)
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }

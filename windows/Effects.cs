@@ -38,7 +38,7 @@ static class Effects
     public static void Draw(Graphics g, Animator a, RigFrame f, Style s, bool bones = false, CharacterPack pack = null)
     {
         float t = a.t, hx = f.head.x, hy = f.head.y, top = f.earTop.y; var accent = Style.Rgb(s.accent);
-        if (a.toyShow > 0.02f) Toys.Draw(g, a);
+        if (a.toyShow > 0.02f) Toys.Draw(g, a, s, pack);
         switch (a.act)
         {
             case Act.leftPaw: case Act.rightPaw: case Act.bothPaws:

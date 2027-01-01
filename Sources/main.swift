@@ -117,7 +117,7 @@ if let i = args.firstIndex(of: "--check-pack") {
         try pack.checkAudio()
         let solos = pack.lines.filter { !$0.paired }.count
         let duets = pack.lines.filter { $0.paired }.count
-        print("Pack OK: characters=\(pack.characters.count), solos=\(solos), duets=\(duets)")
+        print("Pack OK: format=v\(pack.manifest.format), characters=\(pack.characters.count), props=\(pack.props.count), solos=\(solos), duets=\(duets)")
         exit(0)
     } catch {
         FileHandle.standardError.write(Data("Pack error: \(error.localizedDescription)\n".utf8))

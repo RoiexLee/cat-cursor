@@ -95,7 +95,25 @@ final class Animator {
     private(set) var wind: Float = 0 // lifts a cape: 0 hangs, 1 flies straight back
     private var blinkAt: Float = 2, twitchAt: Float = 3
     var toys = Plaything.yarn        // what it may play with
+    var packPropWanted: String? = nil
+    private(set) var activePackProp: String? = nil
+    weak var activePack: CharacterPack? = nil
     private(set) var toy = Plaything.yarn, toyTime: Float = 0, toyShow: Float = 0      // the toy in use; it pops in, and shrinks away when play stops
+
+    func pickToy(_ pack: CharacterPack? = nil) {
+        let p = pack ?? activePack
+        if let wanted = packPropWanted, !wanted.isEmpty {
+            if let p, p.findProp(wanted) != nil { activePackProp = wanted; toy = .yarn; return }
+            activePackProp = nil; toy = .yarn; return
+        }
+        if toys == .any, let p, !p.props.isEmpty {
+            activePackProp = p.props.randomElement()?.id
+            toy = .yarn
+            return
+        }
+        activePackProp = nil
+        toy = toys.pick
+    }
 
     var duration: Float? { act == .meow ? (activeVoice?.duration ?? act.duration) : act.duration }
     var finished: Bool { duration.map { t >= $0 } ?? false }
@@ -114,7 +132,7 @@ final class Animator {
         default: break
         }
         act = a; t = 0
-        if a == .play { toy = toys.pick }
+        if a == .play { pickToy() }
         if a == .roll { rollAngle = 0 }
     }
     func snap() { pose = target(); motion = Pose.still }

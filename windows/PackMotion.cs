@@ -106,7 +106,9 @@ sealed class PackMotion
         float dizzy = act == Act.fall ? smooth((t - 0.52f) / 0.42f) * smooth((2.55f - t) / 0.52f) : 0f;
         float sitting = act == Act.sleep || act == Act.sit ? 1f : act == Act.wake ? 1f - smooth(t / 0.65f) : dizzy;
         float sleeping = act == Act.sleep ? smooth(t * 1.7f) : act == Act.wake ? 1f - smooth(t * 2f) : 0f;
-        float skip = act == Act.play ? abs(sin(5.5f * t)) : 0f;
+        var activeProp = act == Act.play ? pack?.FindProp(a.activePackProp) : null;
+        bool cheeringProp = activeProp != null && activeProp.Kind == PackPropKind.cheer;
+        float skip = act == Act.play ? (cheeringProp ? abs(sin(7.2f * t)) * 1.15f : abs(sin(5.5f * t))) : 0f;
         float jump = pop * (act == Act.rightPaw ? 0.08f : 0.125f) + 0.07f * skip + 0.09f * cheer;
         float bob = moving ? (track.height - 1f) * 0.235f + (run ? 0.022f : 0f) : breath * 0.005f - 0.007f;
         var root = new V3(track.sway * 0.16f + (moving ? 0f : sway * 0.006f), bob + jump - sitting * 0.164f, 0f);
@@ -121,7 +123,7 @@ sealed class PackMotion
         target[1] = Rx(lean + sleeping * 0.13f - stretch * 0.15f) * Ry(twist) * Rz(bank);
         target[2] = Rz(dizzy * 0.24f - 0.03f * sway + cheer * 0.16f);
 
-        float tilt = act == Act.loading ? 0.24f * sin(t * 3f) : act == Act.purr ? 0.16f * sin(t * 6f) : 0.038f * sway;
+        float tilt = act == Act.loading ? 0.24f * sin(t * 3f) : act == Act.purr ? 0.16f * sin(t * 6f) : cheeringProp ? 0.14f * sin(7.2f * t) : 0.038f * sway;
         float pitch = -0.1f - lean * 0.68f + 0.33f * sleeping - 0.085f * cheer + 0.10f * track.nod;
         target[37] = Rx(pitch + (moving ? 0.034f * sin(2f * beat) : 0.02f * breath))
             * Ry(track.turn * 0.28f - twist * 0.68f + 0.055f * sin(time * 1.2f) - (moving ? 0.18f * cos(a.heading) : 0f))
@@ -180,7 +182,18 @@ sealed class PackMotion
                     if (left) { drop = 1.28f; swing = 0.33f; bend = 1.63f; curl = 0.69f; }
                     break;
                 case Act.play:
-                    drop = 0.46f + side * 0.81f * sin(5.5f * t); swing = 0.53f; bend = 0.46f;
+                    if (cheeringProp)
+                    {
+                        float wave = sin(7.2f * t);
+                        drop = 0.22f + side * 0.34f * wave;
+                        swing = 0.72f + 0.18f * cos(7.2f * t);
+                        bend = 0.52f;
+                        curl = 0.95f;
+                    }
+                    else
+                    {
+                        drop = 0.46f + side * 0.81f * sin(5.5f * t); swing = 0.53f; bend = 0.46f;
+                    }
                     break;
             }
             target[shoulder] = Rx(-swing) * Rz(-side * drop);

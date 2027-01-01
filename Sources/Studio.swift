@@ -19,13 +19,22 @@ final class Stage: ObservableObject {
     @Published var bones = false
     var cue: Act?
     var toys = Plaything.yarn
+    var packProp: String? = nil
+    weak var pack: CharacterPack? = nil
     var once = false
     static weak var shown: Stage?          // for filming the window
     init() { Stage.shown = self }
     var gait: Float { act == .run ? 2.7 : 1.5 }
-    func play(_ a: Act) { act = a; cue = a; if a == .play { anim.toys = toys }; anim.play(a, restart: true) }
+    func play(_ a: Act) {
+        act = a; cue = a
+        if a == .play { anim.activePack = pack; anim.toys = toys; anim.packPropWanted = packProp }
+        anim.play(a, restart: true)
+    }
     func preview(_ a: Act, model: Model) {
         let pack = model.pack, isPack = model.current.isPack && pack != nil
+        self.pack = pack
+        self.toys = model.toy
+        self.packProp = model.packProp.isEmpty ? nil : model.packProp
         if a == .meow, isPack, let pack {
             anim.activeVoice = model.activeVoice?.pick(for: model.current.characterID, in: pack)
             once = true
@@ -154,7 +163,8 @@ struct Studio: View {
         }
         .frame(minWidth: 860, minHeight: 690).background(model.look.page).preferredColorScheme(.light).tint(model.look.accent)
         .overlay { if pickingCharacter { CharacterPicker(model: model, isPresented: $pickingCharacter) } }
-        .onChange(of: model.toy) { _, n in if n != .none { stage.toys = n; stage.preview(.play, model: model) } }      // show it at once
+        .onChange(of: model.toy) { _, n in if n != .none && model.packProp.isEmpty { stage.preview(.play, model: model) } }      // show it at once
+        .onChange(of: model.packProp) { _, n in if !n.isEmpty { stage.preview(.play, model: model) } }
         .onChange(of: model.selected) { _, _ in
             stage.once = false
             if stage.act == .meow { stage.act = .idle; stage.anim.play(.idle) }
@@ -325,12 +335,31 @@ struct CursorSettings: View {
         VStack(alignment: .leading, spacing: 10) {
             slider("cursor.size", .size, $model.size, 36...150); slider("cursor.opacity", .opacity, $model.opacity, 0.3...1)
             Divider()
-            Tiles(label: L("toy.title"), look: model.look, tint: model.look.accent, items: Plaything.allCases.map { k in .init(id: k.rawValue, label: k.label, picture: Plaything.picture(k, 46), on: k == model.toy, pick: { model.toy = k }) }, across: 3)
+            if let pack = model.pack, !pack.props.isEmpty {
+                let charID = model.current.isPack ? model.current.characterID : 0
+                let tintHex = (charID > 0 ? pack.byID[charID]?.color : nil) ?? model.current.accent
+                Tiles(label: L("toy.packGroup"), look: model.look, tint: model.look.accent, items: pack.props.map { prop in
+                    .init(id: "pack-\(prop.id)", label: prop.name,
+                          picture: Plaything.propPicture(pack: pack, prop: prop, characterID: charID, tintHex: tintHex, side: 46),
+                          on: model.packProp == prop.id,
+                          pick: {
+                              if model.toy == .none { model.toy = .yarn }
+                              model.packProp = prop.id
+                          })
+                }, across: 3)
+            }
+            Tiles(label: L("toy.title"), look: model.look, tint: model.look.accent, items: Plaything.allCases.map { k in
+                .init(id: k.rawValue, label: k.label, picture: Plaything.picture(k, 46),
+                      on: model.packProp.isEmpty && k == model.toy,
+                      pick: { model.packProp = ""; model.toy = k })
+            }, across: 3)
             Text(L("toy.note")).font(.system(size: 11.5)).foregroundStyle(.black.opacity(0.65)).fixedSize(horizontal: false, vertical: true)
             Divider()
-            toggle("cursor.hideArrow", $model.hidePointer)
-            toggle("cursor.dot", $model.showDot).disabled(!model.hidePointer)
-            toggle("cursor.typing", $model.hideTyping); toggle("cursor.naps", $model.naps)
+            toggle("cursor.perch", $model.perch)
+            toggle("cursor.hideArrow", $model.hidePointer).disabled(model.perch)
+            toggle("cursor.dot", $model.showDot).disabled(model.perch || !model.hidePointer)
+            toggle("cursor.typing", $model.hideTyping).disabled(model.perch)
+            toggle("cursor.naps", $model.naps)
             Divider()
             let packActive = model.current.isPack && model.pack != nil
             if packActive {

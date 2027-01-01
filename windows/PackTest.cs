@@ -22,7 +22,7 @@ static class PackTest
         if (string.IsNullOrWhiteSpace(packPath)) { File.WriteAllText(Path.Combine(dir, "packtest.txt"), "FAIL CATCURSOR_PACK not set\n"); return false; }
 
         var pack = CharacterPack.Load(packPath, verifyMeshes: true);
-        Check("pack loaded", pack.Characters.Length >= 1, $"chars={pack.Characters.Length}, featured={pack.Featured}");
+        Check("pack loaded", pack.Characters.Length >= 1, $"format=v{pack.Format}, chars={pack.Characters.Length}, props={pack.Props.Length}, featured={pack.Featured}");
 
         var featured = pack.FeaturedCharacter;
         var baseStyle = Style.ForPack(featured, pack);
@@ -264,6 +264,44 @@ static class PackTest
             Check("WAV & M4A STA MediaPlayer smoke", true, $"{pack.DefaultTake.Filename} + {duetLine.Filename}");
         }
 
+        // 9. v2 custom props rendering, per-character tinting and perch mode verification
+        if (pack.Props.Length > 0)
+        {
+            int propBad = 0;
+            using (var propSheet = new Bitmap(240 * pack.Props.Length, 220, PixelFormat.Format32bppPArgb))
+            using (var g = Graphics.FromImage(propSheet))
+            using (var surf = new Surface(240, 220))
+            using (var vs = new PackViewState())
+            {
+                g.Clear(Color.FromArgb(244, 244, 242));
+                for (int i = 0; i < pack.Props.Length; i++)
+                {
+                    var prop = pack.Props[i];
+                    var pa = new Animator { heading = -M.PI / 2f, activePack = pack, packPropWanted = prop.Id };
+                    pa.play(Act.play, true);
+                    pa.seek(0.45f);
+                    Still.Live(surf, pa, baseStyle, 1f, 0, 0, false, pack, vs);
+                    var (solid, center, _, _) = Inspect(surf.bmp);
+                    if (solid < 2400 || center < 900) propBad++;
+                    g.DrawImage(surf.bmp, i * 240, 0);
+                }
+                propSheet.Save(Path.Combine(dir, "props-play.png"), ImageFormat.Png);
+            }
+            Check("v2 custom props render cleanly", propBad == 0, $"props={pack.Props.Length}, bad={propBad}");
+        }
+
+        // Perch mode: walks to perchPoint, ignores distant mouse/clicks, still responds to nearby clicks
+        var pf = new Follower { pack = pack, CharacterId = featured.Id, PackVoice = PackVoiceMode.Fixed(pack.DefaultTake), perch = true, perchPoint = new P2(800, -500) };
+        pf.jump(new P2(500, -500));
+        for (int i = 0; i < 120; i++) pf.step(1.0 / 60.0, new MouseSample { p = new P2(100, -100) });
+        bool reachedPerch = M.hypot(pf.pos.x - 800, pf.pos.y + 500) < 4.0;
+        pf.step(1.0 / 60.0, new MouseSample { p = new P2(100, -100), leftClicks = 1 });
+        bool ignoresFarClick = pf.cue == null;
+        pf.step(1.0 / 60.0, new MouseSample { p = new P2(800, -460), leftClicks = 1 });
+        bool respondsNearClick = pf.cue == Act.leftPaw;
+        Check("perch mode stays anchored & responds nearby", reachedPerch && ignoresFarClick && respondsNearClick,
+            $"reached={reachedPerch}, ignoreFar={ignoresFarClick}, nearClick={respondsNearClick}");
+
         File.WriteAllText(Path.Combine(dir, "packtest.txt"), log.ToString());
         return ok;
     }
@@ -319,17 +357,30 @@ static class PackTest
             Check("duet voice panel renders", bad == null && model.ActiveVoice?.Kind == PackVoiceKind.Duet);
         }
 
-        // 4. Open roster overlay
+        // 4. Open roster overlay (All view + click a group tab)
         studio.OpenRoster(true);
         Wait(0.4);
         studio.Snap(Path.Combine(dir, "ui-pack-roster.png"));
-        Check("roster overlay opens", bad == null && studio.RosterOpen);
+        var tabBtn = FindButtonByName(studio, "25点，Nightcord见。");
+        if (tabBtn != null)
+        {
+            tabBtn.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            Wait(0.3);
+            studio.Snap(Path.Combine(dir, "ui-pack-roster-tab.png"));
+        }
+        Check("roster overlay opens & group tab switches", bad == null && studio.RosterOpen && tabBtn != null);
         studio.OpenRoster(false);
         Wait(0.2);
 
-        // 5. Cursor tab for pack character
+        // 5. Cursor tab for pack character (shows v2 props + perch toggle) and live cheer prop stage
         studio.OpenTab(5);
-        Wait(0.3);
+        Wait(0.4);
+        if (model.Pack.Props.Length > 0)
+        {
+            var firstProp = FindButtonByName(studio, Lang.L("toy.packGroup") + ": " + model.Pack.Props[0].Name);
+            firstProp?.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        }
+        Wait(0.45);
         studio.Snap(Path.Combine(dir, "ui-pack-cursor-tab.png"));
         Check("pack cursor tab renders", bad == null);
 
@@ -343,6 +394,18 @@ static class PackTest
         Check("studio closes without errors", bad == null, bad);
         File.WriteAllText(Path.Combine(dir, "packui.txt"), log.ToString());
         return ok;
+    }
+
+    static System.Windows.Controls.Button FindButtonByName(System.Windows.DependencyObject root, string name)
+    {
+        if (root == null) return null;
+        if (root is System.Windows.Controls.Button b && System.Windows.Automation.AutomationProperties.GetName(b) == name) return b;
+        foreach (var child in System.Windows.LogicalTreeHelper.GetChildren(root).OfType<System.Windows.DependencyObject>())
+        {
+            var found = FindButtonByName(child, name);
+            if (found != null) return found;
+        }
+        return null;
     }
 
     static unsafe (int solid, int center, bool clipped, string hash) Inspect(Bitmap bmp)

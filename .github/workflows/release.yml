@@ -100,7 +100,12 @@ jobs:
           TAG_NAME: ${{ inputs.tag || github.ref_name }}
         run: |
           cat > release-notes.md <<'EOF'
-          ## Cat Cursor (Windows + macOS, Character Pack v1)
+          ## Cat Cursor (Windows + macOS, Character Pack v2)
+
+          ### 本次亮点 / What's New
+          - **左侧分团 Tab 选人器**：切换角色弹窗左侧升级为可点击切换的组合 Tab 侧栏（含人数角标与当前角色组合色点），右侧 4 列自适应网格，彻底修复窄屏/高 DPI 下的弹窗裁切问题。
+          - **Character Pack v2 自定义道具系统**（100% 向下兼容 v1 角色包）：支持外部角色包声明 `cheer`（双持打 Call 应援棒，自动按角色应援色发光）、`ball`（弹跳道具，同步替换桌面可拖拽物理球）、`plush`（地面蹦跳玩偶，支持按角色专属图）与 `float`（空中漂浮道具）。
+          - **屏幕边缘栖息模式**：托盘/菜单栏及光标设置页一键切换，小人安静栖息在任务栏/Dock 边缘陪伴并保留原版系统指针，鼠标移近仍完整支持点击招手、双击语音与互动。
 
           ### 下载产物 / Downloads
           - **Windows**: `Cat-Cursor-Windows.zip` — 解压后直接运行 `Cat Cursor.exe`（Windows 10/11，无需安装额外运行库）。
@@ -115,7 +120,7 @@ jobs:
 
           ### 外部 3D 角色包导入 / Character Pack Import
           - 默认启动即为完整原版 Cat Cursor 动物桌宠，本发布包**不包含**任何第三方受版权保护的角色模型或语音素材。
-          - 点击设置窗口右上角的 **“导入角色包…” / “Import pack…”**，选择本地 Character Pack v1 格式的 `.zip` 压缩包或文件夹，即可热加载 3D 角色、表情与单/双人语音。
+          - 点击设置窗口顶部的 **“导入角色包…” / “Import pack…”**，选择本地 Character Pack v1/v2 格式的 `.zip` 压缩包或文件夹，即可热加载 3D 角色、表情、自定义道具与单/双人语音。
           EOF
           if gh release view "$TAG_NAME" >/dev/null 2>&1; then
             gh release upload "$TAG_NAME" dist/Cat-Cursor-Windows.zip dist/Cat-Cursor-macOS.zip dist/SHA256SUMS.txt --clobber

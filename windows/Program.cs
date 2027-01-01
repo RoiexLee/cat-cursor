@@ -97,7 +97,7 @@ static class Program
             {
                 pack.CheckAudio();
                 int pairs = pack.Lines.Count(l => l.Paired);
-                Report($"Pack OK: characters={pack.Characters.Length}, solos={pack.Lines.Length - pairs}, duets={pairs}");
+                Report($"Pack OK: format=v{pack.Format}, characters={pack.Characters.Length}, props={pack.Props.Length}, solos={pack.Lines.Length - pairs}, duets={pairs}");
                 return 0;
             }
             finally { if (tempDir != null && Directory.Exists(tempDir)) try { Directory.Delete(tempDir, true); } catch (IOException) { } }
@@ -163,6 +163,7 @@ sealed class Tray : NativeWindow, IDisposable
             packMenu.DropDownItems.Add(new ToolStripMenuItem(Lang.L("pack.remove"), null, (o, e) => { PackImages.Clear(); model.UnloadPack(); }));
         }
         l.Add(packMenu);
+        Add(Lang.L("menu.perch"), () => { model.set.perch = !model.set.perch; model.SaveSoon(); }, model.set.perch, ok: model.set.enabled);
         Add(Lang.L(overlay.HasYarn ? "menu.yarnAway" : "menu.yarnThrow"), overlay.ToggleYarn, ok: model.set.enabled);
         if (model.Current.IsPack && model.Pack != null)
             Add(Lang.L("pack.voice"), () => { model.VoiceEnabled = !model.VoiceEnabled; model.Sound(Act.meow); }, model.VoiceEnabled);

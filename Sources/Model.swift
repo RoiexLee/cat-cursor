@@ -42,6 +42,8 @@ final class Model: ObservableObject {
     @Published var language: String { didSet { d.set(language, forKey: "language"); Lang.use(language); onLanguage?() } }     // "" follows the computer
     @Published var look: Look { didSet { d.set(look.rawValue, forKey: "look"); Look.now = look; onLook?() } }
     @Published var toy: Plaything { didSet { d.set(toy.rawValue, forKey: "toy") } }      // what it plays with when left alone
+    @Published var packProp: String { didSet { d.set(packProp, forKey: "packProp") } }
+    @Published var perch: Bool { didSet { d.set(perch, forKey: "perch") } }
     @Published var loginError: String?
     @Published var pack: CharacterPack?
     var onToggle: ((Bool) -> Void)?, onStyle: (() -> Void)?, onLanguage: (() -> Void)?, onLook: (() -> Void)?
@@ -58,12 +60,13 @@ final class Model: ObservableObject {
     private var rawLastDuets: [String: String] = [:]
 
     init() {
-        d.register(defaults: ["selected": "midnight", "enabled": true, "size": 72, "opacity": 1, "hidePointer": true, "showDot": true, "hideTyping": true, "naps": true, "sounds": true, "soundVolume": 0.5, "packPath": ""])
+        d.register(defaults: ["selected": "midnight", "enabled": true, "size": 72, "opacity": 1, "hidePointer": true, "showDot": true, "hideTyping": true, "naps": true, "sounds": true, "soundVolume": 0.5, "packPath": "", "packProp": "", "perch": false])
         selected = d.string(forKey: "selected") ?? "midnight"; enabled = d.bool(forKey: "enabled")
         size = d.double(forKey: "size"); opacity = d.double(forKey: "opacity")
         hidePointer = d.bool(forKey: "hidePointer"); showDot = d.bool(forKey: "showDot"); hideTyping = d.bool(forKey: "hideTyping"); naps = d.bool(forKey: "naps")
         sounds = d.bool(forKey: "sounds"); soundVolume = d.double(forKey: "soundVolume")
         look = Look(rawValue: d.string(forKey: "look") ?? "") ?? .yarn; toy = Plaything(rawValue: d.string(forKey: "toy") ?? "") ?? .yarn
+        packProp = d.string(forKey: "packProp") ?? ""; perch = d.bool(forKey: "perch")
         language = d.string(forKey: "language") ?? ""; Lang.use(language); Look.now = look
         if let x = try? Data(contentsOf: file) {
             if let l = try? JSONDecoder().decode([Style].self, from: x) { custom = l }
@@ -124,6 +127,7 @@ final class Model: ObservableObject {
         PackRenderer.shared.clearModels()
         attachPack(loaded, persist: true)
         selected = "pack-\(loaded.featured)"
+        if !loaded.props.isEmpty && packProp.isEmpty && toy == .yarn { packProp = loaded.props[0].id }
         scheduleSave()
         return loaded
     }
@@ -135,6 +139,7 @@ final class Model: ObservableObject {
         PackRenderer.shared.clearModels()
         attachPack(loaded, persist: true)
         selected = "pack-\(loaded.featured)"
+        if !loaded.props.isEmpty && packProp.isEmpty && toy == .yarn { packProp = loaded.props[0].id }
         scheduleSave()
         return loaded
     }
@@ -171,6 +176,7 @@ final class Model: ObservableObject {
         PackRenderer.shared.clearModels()
         let wasPack = current.isPack
         attachPack(nil, persist: true)
+        if !packProp.isEmpty { packProp = "" }
         if wasPack { selected = "midnight" } else { changed() }
         scheduleSave()
     }

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
+using System.IO;
 using System.Linq;
 using static M;
 
@@ -13,9 +14,113 @@ struct Spot { public V3 p; public float turn; public bool back; }
 
 static class Toys
 {
+    public const string PackPrefix = "pack:";
     public static readonly Plaything[] Real = { Plaything.yarn, Plaything.mouse, Plaything.feather, Plaything.fish };
-    public static Plaything Read(string s) => Enum.TryParse(s, out Plaything p) && Enum.IsDefined(typeof(Plaything), p) ? p : Plaything.yarn;
+    public static string ReadPackPropId(string s) => s != null && s.StartsWith(PackPrefix, StringComparison.Ordinal) && s.Length > PackPrefix.Length ? s.Substring(PackPrefix.Length) : null;
+    public static Plaything Read(string s) => ReadPackPropId(s) != null ? Plaything.yarn : (Enum.TryParse(s, out Plaything p) && Enum.IsDefined(typeof(Plaything), p) ? p : Plaything.yarn);
     public static Plaything Pick(this Plaything p) => p == Plaything.any ? Real[Math.Min(3, (int)random(0, 4))] : p == Plaything.none ? Plaything.yarn : p;
+
+    static readonly Dictionary<string, Bitmap> propBitmaps = new Dictionary<string, Bitmap>(StringComparer.OrdinalIgnoreCase);
+
+    public static void ClearPropCache()
+    {
+        lock (propBitmaps)
+        {
+            foreach (var bmp in propBitmaps.Values) bmp?.Dispose();
+            propBitmaps.Clear();
+        }
+    }
+
+    public static void WithPropBitmap(string path, Action<Bitmap> draw)
+    {
+        if (string.IsNullOrEmpty(path)) return;
+        lock (propBitmaps)
+        {
+            if (!propBitmaps.TryGetValue(path, out var bmp))
+            {
+                if (propBitmaps.Count > 96)
+                {
+                    foreach (var old in propBitmaps.Values) old?.Dispose();
+                    propBitmaps.Clear();
+                }
+                try
+                {
+                    if (File.Exists(path))
+                    {
+                        byte[] bytes = File.ReadAllBytes(path);
+                        using (var ms = new MemoryStream(bytes))
+                        using (var tmp = new Bitmap(ms))
+                            bmp = new Bitmap(tmp);
+                    }
+                }
+                catch (Exception) { bmp = null; }
+                propBitmaps[path] = bmp;
+            }
+            if (bmp != null) draw(bmp);
+        }
+    }
+
+    /// Draws a PNG prop sprite centered at (0, 0) in y-up canvas coordinates, with optional character-colored halo and glow layer.
+    public static void DrawPropSprite(Graphics g, string imgPath, string glowPath, string tintHex, bool tintBody, float size, float haloRadius = 0, float haloAlpha = 0, float haloY = 0)
+    {
+        Color tint = Style.Rgb(string.IsNullOrEmpty(tintHex) ? Model.Accent : tintHex);
+        if (haloRadius > 0.5f && haloAlpha > 0.01f)
+        {
+            using (var gp = new GraphicsPath())
+            {
+                gp.AddEllipse(-haloRadius, haloY - haloRadius, haloRadius * 2f, haloRadius * 2f);
+                using (var pgb = new PathGradientBrush(gp))
+                {
+                    pgb.CenterPoint = new PointF(0, haloY);
+                    pgb.CenterColor = Color.FromArgb((int)(clamp01(haloAlpha) * 255), tint);
+                    pgb.SurroundColors = new[] { Color.FromArgb(0, tint) };
+                    g.FillPath(pgb, gp);
+                }
+            }
+        }
+
+        PointF[] Dest(float w, float h) => new[] { new PointF(-w / 2f, h / 2f), new PointF(w / 2f, h / 2f), new PointF(-w / 2f, -h / 2f) };
+
+        void Blit(Bitmap bmp, bool applyTint, float alpha)
+        {
+            float aspect = bmp.Width > 0 && bmp.Height > 0 ? (float)bmp.Width / bmp.Height : 1f;
+            float w = aspect >= 1f ? size : size * aspect;
+            float h = aspect >= 1f ? size / aspect : size;
+            var dst = Dest(w, h);
+            if (!applyTint && alpha >= 0.999f)
+            {
+                g.DrawImage(bmp, dst);
+                return;
+            }
+            float r = applyTint ? tint.R / 255f : 1f;
+            float gr = applyTint ? tint.G / 255f : 1f;
+            float b = applyTint ? tint.B / 255f : 1f;
+            var cm = new ColorMatrix(new[]
+            {
+                new[] { r, 0f, 0f, 0f, 0f },
+                new[] { 0f, gr, 0f, 0f, 0f },
+                new[] { 0f, 0f, b, 0f, 0f },
+                new[] { 0f, 0f, 0f, clamp01(alpha), 0f },
+                new[] { 0f, 0f, 0f, 0f, 1f }
+            });
+            using (var ia = new ImageAttributes())
+            {
+                ia.SetColorMatrix(cm);
+                g.DrawImage(bmp, dst, new RectangleF(0, 0, bmp.Width, bmp.Height), GraphicsUnit.Pixel, ia);
+            }
+        }
+
+        bool tintBase = tintBody && string.IsNullOrEmpty(glowPath);
+        WithPropBitmap(imgPath, bmp => Blit(bmp, tintBase, 1f));
+        if (!string.IsNullOrEmpty(glowPath))
+        {
+            WithPropBitmap(glowPath, bmp =>
+            {
+                Blit(bmp, tintBody, 0.95f);
+                if (tintBody) Blit(bmp, false, 0.28f); // luminous white core
+            });
+        }
+    }
 
     /// One tap of the ball: from which side, how far along, and whether it flies up this time.
     static void Bat(float t, out float side, out float q, out bool high) { float c = t / 0.75f; int n = (int)c; side = n % 2 == 0 ? 1 : -1; q = frac(c); high = n % 5 == 4; }
@@ -129,11 +234,17 @@ static class Toys
     public static bool Happy(this Plaything toy, float t) => toy == Plaything.mouse ? t % 5.6f > 3.2f && t % 5.6f < 4.6f : toy == Plaything.fish && t % 6.4f > 2.6f && t % 6.4f < 5.3f;
 
     // ---- drawings. Canvas units, y up.
-    public static void Draw(Graphics g, Animator a)
+    public static void Draw(Graphics g, Animator a, Style s = null, CharacterPack pack = null)
     {
-        var s = a.toy.At(a.toyTime); float h = a.heading, k = a.toyShow;
+        var prop = pack?.FindProp(a.activePackProp);
+        if (prop != null)
+        {
+            DrawPackProp(g, a, s, pack, prop);
+            return;
+        }
+        var sp = a.toy.At(a.toyTime); float h = a.heading, k = a.toyShow;
         PointF On(V3 v) => new PointF(120 + v.x * cos(h) - v.y * sin(h), 58 + (v.x * sin(h) + v.y * cos(h)) * 0.42f + v.z * 0.9075f);
-        PointF p = On(s.p), low = On(new V3(s.p.x, s.p.y, 0)); float far = max(0.4f, 1 - s.p.z / 90), w = a.toy == Plaything.fish ? 26 : 19;
+        PointF p = On(sp.p), low = On(new V3(sp.p.x, sp.p.y, 0)); float far = max(0.4f, 1 - sp.p.z / 90), w = a.toy == Plaything.fish ? 26 : 19;
         using (var b = new SolidBrush(Color.FromArgb((int)(clamp01(0.15f * k * far) * 255), 0, 0, 0))) g.FillEllipse(b, low.X - w / 2 * far + 2, low.Y - 4, w * far, 6.5f * far);
         if (a.toy == Plaything.feather)     // the string goes up and fades
         {
@@ -141,7 +252,112 @@ static class Toys
             for (int i = 0; i < 14; i++) using (var n = Round(Color.FromArgb((int)(clamp01((1 - i / 14f) * 0.9f * k) * 255), Style.Rgb("8A6A5A")), 1.3f)) g.DrawLine(n, Q(i / 14f), Q((i + 1) / 14f));
         }
         if (k < 0.02f) return;
-        var st = g.Save(); g.TranslateTransform(p.X, p.Y); g.ScaleTransform(k * (s.back ? -1 : 1), k); g.RotateTransform(s.turn * (cos(h) <= 0 ? -1 : 1) * 57.29578f); a.toy.Paint(g, a.toyTime); g.Restore(st);
+        var st = g.Save(); g.TranslateTransform(p.X, p.Y); g.ScaleTransform(k * (sp.back ? -1 : 1), k); g.RotateTransform(sp.turn * (cos(h) <= 0 ? -1 : 1) * 57.29578f); a.toy.Paint(g, a.toyTime); g.Restore(st);
+    }
+
+    static void DrawPackProp(Graphics g, Animator a, Style style, CharacterPack pack, PackProp prop)
+    {
+        float k = a.toyShow;
+        if (k < 0.02f) return;
+        float t = a.toyTime, h = a.heading;
+        int charId = style != null && style.IsPack ? style.CharacterId : 0;
+        string tintHex = charId > 0 && pack.ById.TryGetValue(charId, out var ch) ? ch.Color : (style?.accent ?? Model.Accent);
+        string imgPath = pack.PropImagePath(prop, charId);
+        string glowPath = pack.PropGlowPath(prop);
+        PointF On(V3 v) => new PointF(120 + v.x * cos(h) - v.y * sin(h), 58 + (v.x * sin(h) + v.y * cos(h)) * 0.42f + v.z * 0.9075f);
+
+        void Shadow(V3 v, float width)
+        {
+            var low = On(new V3(v.x, v.y, 0));
+            float far = max(0.38f, 1f - v.z / 95f);
+            using (var b = new SolidBrush(Color.FromArgb((int)(clamp01(0.15f * k * far) * 255), 0, 0, 0)))
+                g.FillEllipse(b, low.X - width / 2f * far + 2f, low.Y - 4f, width * far, 6.5f * far);
+        }
+
+        switch (prop.Kind)
+        {
+            case PackPropKind.cheer:
+            {
+                // Dual glowing lightsticks waved in rhythm beside both hands (clear of face/cheeks)
+                float beat = 7.2f * t, w = sin(beat), hop = abs(w) * 7f;
+                float zBase = style != null && style.IsPack ? 69f : 46f;
+                float sz = 35f * prop.Scale;
+                float haloA = 0.34f + 0.18f * abs(w);
+                foreach (float side in new[] { 1f, -1f })
+                {
+                    var p = On(new V3(22f, side * 30f, zBase + hop));
+                    float ang = (side * 0.36f + 0.42f * w) * 57.29578f;
+                    var st = g.Save();
+                    g.TranslateTransform(p.X, p.Y);
+                    g.ScaleTransform(k, k);
+                    g.RotateTransform(ang);
+                    DrawPropSprite(g, imgPath, glowPath, tintHex, prop.TintByCharacter, sz, sz * 0.65f, haloA, sz * 0.18f);
+                    g.Restore(st);
+                }
+                break;
+            }
+            case PackPropKind.plush:
+            {
+                float u = frac(t / 1.15f);
+                float hop = u < 0.45f ? sin(u / 0.45f * PI) : 0f;
+                var v = new V3(34f, 34f + 4f * sin(t * 1.4f), 15f + 10f * hop);
+                Shadow(v, 24f * prop.Scale);
+                var p = On(v);
+                var st = g.Save();
+                g.TranslateTransform(p.X, p.Y);
+                g.ScaleTransform(k, k);
+                g.RotateTransform(sin(t * 2.8f) * 7f);
+                DrawPropSprite(g, imgPath, glowPath, tintHex, prop.TintByCharacter, 34f * prop.Scale);
+                g.Restore(st);
+                break;
+            }
+            case PackPropKind.@float:
+            {
+                var v = new V3(38f + 4f * sin(t * 2.2f), 16f * sin(t * 1.8f), 54f + 9f * sin(t * 3.0f));
+                Shadow(v, 20f * prop.Scale);
+                var p = On(v);
+                float sz = 28f * prop.Scale;
+                var st = g.Save();
+                g.TranslateTransform(p.X, p.Y);
+                g.ScaleTransform(k, k);
+                g.RotateTransform(sin(t * 1.8f + 0.8f) * 14f);
+                DrawPropSprite(g, imgPath, glowPath, tintHex, prop.TintByCharacter, sz, sz * 0.58f, 0.24f);
+                g.Restore(st);
+                break;
+            }
+            default: // PackPropKind.ball
+            {
+                var sp = Plaything.yarn.At(t);
+                Shadow(sp.p, 21f * prop.Scale);
+                var p = On(sp.p);
+                float sz = 26f * prop.Scale;
+                var st = g.Save();
+                g.TranslateTransform(p.X, p.Y);
+                g.ScaleTransform(k, k);
+                g.RotateTransform(sp.turn * (cos(h) <= 0 ? -1 : 1) * 57.29578f);
+                DrawPropSprite(g, imgPath, glowPath, tintHex, prop.TintByCharacter, sz, sz * 0.5f, prop.TintByCharacter ? 0.25f : 0f);
+                g.Restore(st);
+                break;
+            }
+        }
+    }
+
+    /// Preview tile bitmap for a custom pack prop, tinted with the active character's color when applicable.
+    public static Bitmap PropPicture(CharacterPack pack, PackProp prop, int characterId, string tintHex, int px)
+    {
+        var b = new Bitmap(px, px, PixelFormat.Format32bppPArgb);
+        using (var g = Graphics.FromImage(b))
+        {
+            Effects.Setup(g, px, px / 38f);
+            g.TranslateTransform(19f, 19f);
+            if (prop.Kind == PackPropKind.cheer) g.RotateTransform(-16f);
+            string imgPath = pack.PropImagePath(prop, characterId);
+            string glowPath = pack.PropGlowPath(prop);
+            float haloR = prop.Kind == PackPropKind.cheer || prop.TintByCharacter ? 16f : 0f;
+            float haloA = prop.Kind == PackPropKind.cheer ? 0.36f : (prop.TintByCharacter ? 0.24f : 0f);
+            DrawPropSprite(g, imgPath, glowPath, tintHex, prop.TintByCharacter, 31f, haloR, haloA, prop.Kind == PackPropKind.cheer ? 4f : 0f);
+        }
+        return b;
     }
     static Pen Round(Color c, float w) => new Pen(c, w) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
     static PointF P(float x, float y) => new PointF(x, y);

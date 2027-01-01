@@ -150,10 +150,16 @@ final class Overlay: NSObject {
         var m: MouseSample
         if let s = script { scriptT += dt; guard let x = s(scriptT) else { NSApp.terminate(nil); return }; m = x } else { m = sample() }
 
-        if model.hidePointer, script == nil { if tick % 6 == 0 { SystemPointer.hide() } } else { SystemPointer.show() }
+        if model.hidePointer, !model.perch, script == nil { if tick % 6 == 0 { SystemPointer.hide() } } else { SystemPointer.show() }
         let k = CGFloat(model.size) / 100
         let style = model.current, pack = model.pack
         follower.size = k; follower.allowSleep = model.naps; follower.toy = model.toy
+        follower.packPropWanted = model.packProp.isEmpty ? nil : model.packProp
+        follower.perch = model.perch
+        if model.perch {
+            let work = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1280, height: 800)
+            follower.perchPoint = CGPoint(x: work.minX + work.width * 0.86, y: work.minY + 6)
+        }
         follower.pack = pack
         follower.characterID = style.isPack ? style.characterID : 0
         follower.packVoice = model.activeVoice
@@ -164,8 +170,8 @@ final class Overlay: NSObject {
 
         // Step aside while typing, like the normal pointer does.
         let kc = CGEventSource.counterForEventType(.combinedSessionState, eventType: .keyDown)
-        if kc != keys { keys = kc; if model.hideTyping, script == nil, follower.idle > 0.3 { typingHidden = true } }
-        if follower.idle < 0.05 || follower.calm > 30 && follower.anim.act == .play { typingHidden = false }      // the typing is long over: come back and play
+        if kc != keys { keys = kc; if !model.perch, model.hideTyping, script == nil, follower.idle > 0.3 { typingHidden = true } }
+        if model.perch || follower.idle < 0.05 || follower.calm > 30 && follower.anim.act == .play { typingHidden = false }      // the typing is long over: come back and play
         fade += ((typingHidden ? 0 : 1) - fade) * CGFloat(1 - exp(-10 * dt))
         win.alphaValue = fade * CGFloat(model.opacity)
 
@@ -180,10 +186,10 @@ final class Overlay: NSObject {
         cat.render(follower.anim, style, pack: pack)
         power.step(dt, style, follower, k: q, alpha: win.alphaValue)
 
-        let showDot = model.showDot && model.hidePointer && !typingHidden
+        let showDot = model.showDot && model.hidePointer && !model.perch && !typingHidden
         dotWin.alphaValue = showDot ? 1 : 0
         dotWin.setFrameOrigin(CGPoint(x: m.p.x - 48, y: m.p.y - 48))
-        yarn.step(dt, pointer: m.p, held: m.left, catDrag: false)
+        yarn.step(dt, pointer: m.p, held: m.left, catDrag: false, pack: pack, style: style)
 
         // Napping costs next to nothing: drop the frame rate when little is happening.
         let quiet = follower.idle > 1.5 && hypot(follower.pos.x - wasP.x, follower.pos.y - wasP.y) < 0.05 && !yarn.moving && !power.showing && follower.anim.act != .play
@@ -216,7 +222,7 @@ final class Yarn: NSObject {
     func grab() { grabbed = true; v = .zero }
     private func place() { win?.setFrameOrigin(CGPoint(x: c.x - 32, y: c.y - 32)) }
 
-    func step(_ dt: Double, pointer p: CGPoint, held: Bool, catDrag: Bool) {
+    func step(_ dt: Double, pointer p: CGPoint, held: Bool, catDrag: Bool, pack: CharacterPack? = nil, style: Style? = nil) {
         guard win != nil else { return }
         let d = CGFloat(dt), pv = CGVector(dx: (p.x - lastP.x) / d, dy: (p.y - lastP.y) / d); lastP = p
         if grabbed {
@@ -235,19 +241,42 @@ final class Yarn: NSObject {
             if c.x < b.minX { c.x = b.minX; v.dx = abs(v.dx) * 0.7 }; if c.x > b.maxX { c.x = b.maxX; v.dx = -abs(v.dx) * 0.7 }
             if c.y < b.minY { c.y = b.minY; v.dy = abs(v.dy) * 0.7 }; if c.y > b.maxY { c.y = b.maxY; v.dy = -abs(v.dy) * 0.7 }
         }
+        let propKey = pack.flatMap { p in p.defaultBallProp.map { "\(p.root.path)|\($0.id)|\(style?.characterID ?? 0)" } } ?? ""
+        if view?.propKey != propKey {
+            view?.pack = pack; view?.style = style; view?.propKey = propKey; view?.needsDisplay = true
+        }
         if moving { place(); view?.spin = spin; view?.needsDisplay = true }
     }
 }
 
 final class YarnView: NSView {
     weak var owner: Yarn?
+    weak var pack: CharacterPack?
+    var style: Style?
+    var propKey = ""
     var spin: CGFloat = 0
     override func acceptsFirstMouse(for e: NSEvent?) -> Bool { true }
     override func hitTest(_ p: NSPoint) -> NSView? { hypot(p.x - 32, p.y - 32) < 20 ? self : nil }
     override func mouseDown(with e: NSEvent) { owner?.grab() }
     override func rightMouseDown(with e: NSEvent) { owner?.remove() }
     override func draw(_ d: NSRect) {
-        let c = NSGraphicsContext.current!.cgContext, r: CGFloat = 16, gold = NSColor(hex: Look.now.accentHex).cgColor, dark = NSColor(hex: Look.now == .yarn ? "8E2239" : "B98A1E").cgColor
+        let c = NSGraphicsContext.current!.cgContext
+        let activePack = pack ?? CharacterPack.active
+        if let activePack, let ballProp = activePack.defaultBallProp {
+            c.setFillColor(NSColor(white: 0, alpha: 0.14).cgColor)
+            c.fillEllipse(in: CGRect(x: 18, y: 9, width: 28, height: 10))
+            let charID = style?.isPack == true ? (style?.characterID ?? 0) : 0
+            let tintHex = (charID > 0 ? activePack.byID[charID]?.color : nil) ?? style?.accent ?? Look.now.accentHex
+            c.saveGState()
+            c.translateBy(x: 32, y: 32)
+            c.rotate(by: spin)
+            Plaything.drawPropSprite(c, pack: activePack, imageURL: activePack.propImageURL(ballProp, characterID: charID),
+                                     glowURL: activePack.propGlowURL(ballProp), tintHex: tintHex, tintBody: ballProp.tint,
+                                     size: 38 * CGFloat(ballProp.scaleFactor), haloRadius: 20, haloAlpha: ballProp.tint ? 0.25 : 0)
+            c.restoreGState()
+            return
+        }
+        let r: CGFloat = 16, gold = NSColor(hex: Look.now.accentHex).cgColor, dark = NSColor(hex: Look.now == .yarn ? "8E2239" : "B98A1E").cgColor
         c.setFillColor(NSColor(white: 0, alpha: 0.14).cgColor); c.fillEllipse(in: CGRect(x: 20, y: 11, width: 34, height: 11))
         let tail = CGMutablePath(); tail.move(to: CGPoint(x: 38, y: 18)); tail.addCurve(to: CGPoint(x: 61, y: 15), control1: CGPoint(x: 48, y: 8), control2: CGPoint(x: 52, y: 22))
         c.setLineCap(.round)

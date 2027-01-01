@@ -23,7 +23,7 @@ static class Store
 sealed class Settings
 {
     public string selected = "midnight", language = "", look = "yarn", toy = "yarn", packPath = "";       // no language follows the computer
-    public bool enabled = true, hidePointer = true, showDot = true, hideTyping = true, naps = true, sounds = true;
+    public bool enabled = true, hidePointer = true, showDot = true, hideTyping = true, naps = true, sounds = true, perch = false;
     public double size = 72, opacity = 1, soundVolume = 0.5;
 }
 
@@ -104,6 +104,7 @@ sealed class Model
 
     void AttachPack(CharacterPack loaded, bool persist)
     {
+        Toys.ClearPropCache();
         pack = loaded;
         PackLoadError = null;
         packSlots.Clear(); solos.Clear(); duets.Clear(); lastDuets.Clear();
@@ -149,6 +150,8 @@ sealed class Model
         var loaded = CharacterPack.Load(dir, verifyMeshes: true);
         AttachPack(loaded, persist: true);
         set.selected = "pack-" + loaded.Featured;
+        if (loaded.Props.Length > 0 && string.Equals(set.toy, "yarn", StringComparison.Ordinal))
+            set.toy = Toys.PackPrefix + loaded.Props[0].Id;
         Touch();
         return loaded;
     }
@@ -158,6 +161,8 @@ sealed class Model
         var loaded = CharacterPack.ImportZip(zipPath);
         AttachPack(loaded, persist: true);
         set.selected = "pack-" + loaded.Featured;
+        if (loaded.Props.Length > 0 && string.Equals(set.toy, "yarn", StringComparison.Ordinal))
+            set.toy = Toys.PackPrefix + loaded.Props[0].Id;
         Touch();
         return loaded;
     }
@@ -167,6 +172,7 @@ sealed class Model
         Sounds.CancelVoice();
         PackRenderer.Shared.ClearModels();
         AttachPack(null, persist: true);
+        if (Toys.ReadPackPropId(set.toy) != null) set.toy = "yarn";
         if (now.IsPack) set.selected = "midnight";
         Touch();
     }
