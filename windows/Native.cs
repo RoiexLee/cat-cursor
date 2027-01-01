@@ -153,17 +153,33 @@ static class SystemVolume
         [PreserveSig] int SetChannelVolumeLevel(int c, float db, IntPtr ctx); [PreserveSig] int SetChannelVolumeLevelScalar(int c, float v, IntPtr ctx); [PreserveSig] int GetChannelVolumeLevel(int c, out float db); [PreserveSig] int GetChannelVolumeLevelScalar(int c, out float v);
         [PreserveSig] int SetMute(bool m, IntPtr ctx); [PreserveSig] int GetMute(out bool m);
     }
-    static IEnumerator all;
-    public static float? Read()
+    [ComImport, Guid("C02216F6-8C67-4B5B-9D00-D008E73E0064"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface IMeter { [PreserveSig] int GetPeakValue(out float peak); }
+    [ThreadStatic] static IEnumerator all;
+    public static object ActivateDefault(Guid iid)
     {
         try
         {
             all = all ?? (IEnumerator)new Enumerator();
-            if (all.GetDefaultAudioEndpoint(0, 1, out var d) != 0) return null;      // no speakers
-            var iid = typeof(IVolume).GUID; int hr = d.Activate(ref iid, 23, IntPtr.Zero, out var o); Marshal.ReleaseComObject(d);
-            if (hr != 0) return null;
-            var v = (IVolume)o; v.GetMute(out var mute); v.GetMasterVolumeLevelScalar(out var x); Marshal.ReleaseComObject(o); return mute ? 0 : x;
+            if (all.GetDefaultAudioEndpoint(0, 1, out var d) != 0 || d == null) return null;      // no speakers
+            try { int hr = d.Activate(ref iid, 23, IntPtr.Zero, out var o); return hr == 0 ? o : null; }
+            finally { Marshal.ReleaseComObject(d); }
         }
         catch (COMException) { all = null; return null; }
+        catch (InvalidComObjectException) { all = null; return null; }
+        catch (InvalidCastException) { all = null; return null; }
+    }
+    public static float? Read()
+    {
+        try
+        {
+            var o = ActivateDefault(typeof(IVolume).GUID);
+            if (o == null) return null;
+            try { var v = (IVolume)o; v.GetMute(out var mute); v.GetMasterVolumeLevelScalar(out var x); return mute ? 0 : x; }
+            finally { Marshal.ReleaseComObject(o); }
+        }
+        catch (COMException) { all = null; return null; }
+        catch (InvalidComObjectException) { all = null; return null; }
+        catch (InvalidCastException) { all = null; return null; }
     }
 }

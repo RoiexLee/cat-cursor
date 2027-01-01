@@ -106,29 +106,10 @@ sealed class MusicTracker
     }
 }
 
-/// Zero-dependency Windows Core Audio output peak meter (IAudioMeterInformation) for music-reactive cheering.
+/// Zero-dependency Windows Core Audio output peak meter (IAudioMeterInformation) sharing SystemVolume's MMDeviceEnumerator.
 sealed class SystemAudioMeter : IDisposable
 {
-    [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] class Enumerator { }
-    [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    interface IEnumerator
-    {
-        [PreserveSig] int EnumAudioEndpoints(int flow, int mask, out IntPtr list);
-        [PreserveSig] int GetDefaultAudioEndpoint(int flow, int role, out IDevice d);
-    }
-    [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    interface IDevice
-    {
-        [PreserveSig] int Activate(ref Guid iid, int ctx, IntPtr p, [MarshalAs(UnmanagedType.IUnknown)] out object o);
-    }
-    [ComImport, Guid("C02216F6-8C67-4B5B-9D00-D008E73E0064"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    interface IMeter
-    {
-        [PreserveSig] int GetPeakValue(out float peak);
-    }
-
-    IEnumerator enumerator;
-    IMeter meter;
+    SystemVolume.IMeter meter;
     double refreshIn;
 
     public float ReadPeak(double dt)
@@ -147,6 +128,8 @@ sealed class SystemAudioMeter : IDisposable
             ReleaseMeter();
         }
         catch (COMException) { ReleaseMeter(); }
+        catch (InvalidComObjectException) { ReleaseMeter(); }
+        catch (InvalidCastException) { ReleaseMeter(); }
         return 0f;
     }
 
@@ -155,19 +138,13 @@ sealed class SystemAudioMeter : IDisposable
         ReleaseMeter();
         try
         {
-            if (enumerator == null) enumerator = (IEnumerator)new Enumerator();
-            if (enumerator.GetDefaultAudioEndpoint(0, 1, out var dev) != 0 || dev == null) return;
-            try
-            {
-                var iid = typeof(IMeter).GUID;
-                if (dev.Activate(ref iid, 23, IntPtr.Zero, out var obj) == 0 && obj is IMeter m) meter = m;
-            }
-            finally { Marshal.ReleaseComObject(dev); }
+            var obj = SystemVolume.ActivateDefault(typeof(SystemVolume.IMeter).GUID);
+            if (obj is SystemVolume.IMeter m) meter = m;
+            else if (obj != null) Marshal.ReleaseComObject(obj);
         }
-        catch (COMException)
-        {
-            ReleaseEnumerator();
-        }
+        catch (COMException) { ReleaseMeter(); }
+        catch (InvalidComObjectException) { ReleaseMeter(); }
+        catch (InvalidCastException) { ReleaseMeter(); }
     }
 
     void ReleaseMeter()
@@ -175,14 +152,5 @@ sealed class SystemAudioMeter : IDisposable
         if (meter != null) { try { Marshal.ReleaseComObject(meter); } catch (Exception) { } meter = null; }
     }
 
-    void ReleaseEnumerator()
-    {
-        if (enumerator != null) { try { Marshal.ReleaseComObject(enumerator); } catch (Exception) { } enumerator = null; }
-    }
-
-    public void Dispose()
-    {
-        ReleaseMeter();
-        ReleaseEnumerator();
-    }
+    public void Dispose() => ReleaseMeter();
 }

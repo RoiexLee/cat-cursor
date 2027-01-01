@@ -122,7 +122,11 @@ sealed class Overlay
                 follower.perch = model.set.perch;
                 follower.musicCheer = model.set.musicCheer;
                 if (script == null && model.set.musicCheer && !away)
-                    follower.music = musicTracker.Step((float)dt, audioMeter.ReadPeak(dt), Sounds.IsSelfAudioActive);
+                {
+                    bool muted = volume is float mv && mv <= 0.001f;
+                    float peak = muted ? 0f : audioMeter.ReadPeak(dt);
+                    follower.music = musicTracker.Step((float)dt, peak, Sounds.IsSelfAudioActive);
+                }
                 else
                 {
                     musicTracker.Reset();

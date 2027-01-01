@@ -335,6 +335,32 @@ static class PackTest
         Check("music cheer tracker & auto cheer prop", pingIgnored && selfIgnored && musicOn && autoCheerProp && musicOff && cheerStopped,
             $"ping={pingIgnored}, self={selfIgnored}, on={musicOn}, maxBeat={maxBeat:0.00}, speed={mt.Current.BeatSpeed:0.00}, autoProp={autoCheerProp}, off={musicOff}, stop={cheerStopped}");
 
+        // Real COM STA regression: SystemVolume.Read + SystemAudioMeter.ReadPeak on consecutive STA threads must never throw InvalidCastException
+        Exception comErr = null;
+        float samplePeak = -1f;
+        for (int round = 0; round < 2 && comErr == null; round++)
+        {
+            var th = new System.Threading.Thread(() =>
+            {
+                try
+                {
+                    var v1 = SystemVolume.Read();
+                    using (var am = new SystemAudioMeter())
+                    {
+                        samplePeak = am.ReadPeak(0.016);
+                        samplePeak = am.ReadPeak(2.1); // triggers Rebind
+                    }
+                    var v2 = SystemVolume.Read();
+                }
+                catch (Exception ex) { comErr = ex; }
+            });
+            th.SetApartmentState(System.Threading.ApartmentState.STA);
+            th.Start();
+            th.Join(5000);
+        }
+        Check("Core Audio STA volume + meter interop", comErr == null && samplePeak >= 0f && samplePeak <= 1f,
+            comErr != null ? comErr.ToString() : $"peak={samplePeak:0.000}");
+
         // Render 3-panel music cheer showcase: Emu (pink), Miku (teal if present), Midnight Cat (built-in)
         using (var sheet = new Bitmap(240 * 3, 220, PixelFormat.Format32bppPArgb))
         using (var g = Graphics.FromImage(sheet))
