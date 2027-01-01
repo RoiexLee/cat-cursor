@@ -191,6 +191,7 @@ final class CharacterPack: Equatable {
         return propsByID[id]
     }
     var defaultBallProp: PackProp? { props.first { $0.kind == .ball } }
+    var defaultCheerProp: PackProp? { props.first { $0.kind == .cheer } }
 
     func propImageURL(_ prop: PackProp, characterID: Int) -> URL? {
         if let template = prop.perCharacter, characterID > 0 {

@@ -302,6 +302,67 @@ static class PackTest
         Check("perch mode stays anchored & responds nearby", reachedPerch && ignoresFarClick && respondsNearClick,
             $"reached={reachedPerch}, ignoreFar={ignoresFarClick}, nearClick={respondsNearClick}");
 
+        // 10. Music cheer tracker (anti-ping, anti-self-trigger, beat pulse, auto-cheer prop, release) + render sheet
+        var mt = new MusicTracker();
+        for (int i = 0; i < 30; i++) mt.Step(1f / 60f, 0.7f, false); // 0.5s notification ping
+        bool pingIgnored = !mt.Current.Active;
+        mt.Reset();
+        for (int i = 0; i < 120; i++) mt.Step(1f / 60f, 0.8f, true); // 2.0s self voice
+        bool selfIgnored = !mt.Current.Active;
+        mt.Reset();
+        float maxBeat = 0f;
+        for (int i = 0; i < 180; i++) // 3.0s rhythmic ~130 BPM track (beat every 0.46s)
+        {
+            float sec = i / 60f;
+            float beatPeak = (sec % 0.46f) < 0.08f ? 0.85f : 0.22f;
+            var st = mt.Step(1f / 60f, beatPeak, false);
+            if (st.BeatPulse > maxBeat) maxBeat = st.BeatPulse;
+        }
+        bool musicOn = mt.Current.Active && maxBeat > 0.5f && mt.Current.BeatSpeed > 5.5f && mt.Current.BeatSpeed < 8.5f;
+
+        // Perched follower with toy=none must still auto-cheer with pack's cheer prop when music is active
+        var mf = new Follower { pack = pack, CharacterId = featured.Id, PackVoice = PackVoiceMode.Fixed(pack.DefaultTake), perch = true, perchPoint = new P2(800, -500), toy = Plaything.none, musicCheer = true, music = mt.Current };
+        mf.jump(new P2(800, -500));
+        for (int i = 0; i < 20; i++) mf.step(1.0 / 60.0, new MouseSample { p = new P2(100, -100) });
+        var cheerProp = pack.DefaultCheerProp();
+        bool autoCheerProp = mf.anim.act == Act.play && mf.anim.musicCheering && (cheerProp == null || mf.anim.activePackProp == cheerProp.Id);
+
+        for (int i = 0; i < 150; i++) mt.Step(1f / 60f, 0f, false); // 2.5s silence
+        bool musicOff = !mt.Current.Active;
+        mf.music = mt.Current;
+        for (int i = 0; i < 10; i++) mf.step(1.0 / 60.0, new MouseSample { p = new P2(100, -100) });
+        bool cheerStopped = !mf.anim.musicCheering && mf.anim.act != Act.play;
+        Check("music cheer tracker & auto cheer prop", pingIgnored && selfIgnored && musicOn && autoCheerProp && musicOff && cheerStopped,
+            $"ping={pingIgnored}, self={selfIgnored}, on={musicOn}, maxBeat={maxBeat:0.00}, speed={mt.Current.BeatSpeed:0.00}, autoProp={autoCheerProp}, off={musicOff}, stop={cheerStopped}");
+
+        // Render 3-panel music cheer showcase: Emu (pink), Miku (teal if present), Midnight Cat (built-in)
+        using (var sheet = new Bitmap(240 * 3, 220, PixelFormat.Format32bppPArgb))
+        using (var g = Graphics.FromImage(sheet))
+        using (var surf = new Surface(240, 220))
+        using (var vs = new PackViewState())
+        {
+            g.Clear(Color.FromArgb(244, 244, 242));
+            var mikuChar = pack.ById.TryGetValue(121, out var mc) ? mc : featured;
+            var showcase = new[] { baseStyle, Style.ForPack(mikuChar, pack), Style.Builtins[0] };
+            for (int i = 0; i < showcase.Length; i++)
+            {
+                var ma = new Animator
+                {
+                    heading = i == 2 ? -2.2f : -M.PI / 2f,
+                    activePack = i == 2 ? null : pack,
+                    musicCheering = true,
+                    musicEnergy = 0.85f,
+                    beatPulse = 0.92f,
+                    beatSpeed = 7.4f
+                };
+                ma.play(Act.play, true);
+                ma.seek(0.42f);
+                Still.Live(surf, ma, showcase[i], 1f, 0, 0, false, i == 2 ? null : pack, vs);
+                g.DrawImage(surf.bmp, i * 240, 0);
+            }
+            sheet.Save(Path.Combine(dir, "music-cheer.png"), ImageFormat.Png);
+        }
+
         File.WriteAllText(Path.Combine(dir, "packtest.txt"), log.ToString());
         return ok;
     }

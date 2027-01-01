@@ -97,6 +97,7 @@ enum Plaything: String, CaseIterable, Identifiable {
             drawPackProp(c, a, style, pack: activePack, prop: prop)
             return
         }
+        if a.musicCheering { return }
         let s = a.toy.spot(a.toyTime), h = a.heading, k = CGFloat(a.toyShow)
         func on(_ v: V3) -> CGPoint { CGPoint(x: 120 + CGFloat(v.x * cos(h) - v.y * sin(h)), y: 58 + CGFloat((v.x * sin(h) + v.y * cos(h)) * 0.42 + v.z * 0.9075)) }
         let p = on(s.p), low = on(V3(s.p.x, s.p.y, 0)), far = max(0.4, 1 - CGFloat(s.p.z) / 90)
@@ -168,16 +169,19 @@ enum Plaything: String, CaseIterable, Identifiable {
         let sc = CGFloat(prop.scaleFactor)
         switch prop.kind {
         case .cheer:
-            let beat = 7.2 * t, w = sin(beat), hop = abs(w) * 7
+            let beat = a.musicCheering ? a.musicPhase : 7.2 * t
+            let pulse: Float = a.musicCheering ? a.beatPulse : 0
+            let w = sin(beat), hop = abs(w) * 7 + pulse * 5
             let zBase: Float = style?.isPack == true ? 69 : 46
-            let sz: CGFloat = 35 * sc
-            let haloA = CGFloat(0.34 + 0.18 * abs(w))
+            let sz: CGFloat = 35 * sc * CGFloat(1 + 0.06 * pulse)
+            let haloA = CGFloat(clamp01(0.32 + 0.18 * abs(w) + 0.34 * pulse))
+            let haloR = sz * CGFloat(0.65 + 0.28 * pulse)
             for side in [Float(1), -1] {
                 let p = on(V3(22, side * 30, zBase + hop))
-                let ang = CGFloat(side * 0.36 + 0.42 * w)
+                let ang = CGFloat(side * 0.36 + (0.42 + 0.1 * pulse) * w)
                 c.saveGState()
                 c.translateBy(x: p.x, y: p.y); c.scaleBy(x: k, y: k); c.rotate(by: ang)
-                drawPropSprite(c, pack: pack, imageURL: imgURL, glowURL: glowURL, tintHex: tintHex, tintBody: prop.tint, size: sz, haloRadius: sz * 0.65, haloAlpha: haloA, haloY: sz * 0.18)
+                drawPropSprite(c, pack: pack, imageURL: imgURL, glowURL: glowURL, tintHex: tintHex, tintBody: prop.tint, size: sz, haloRadius: haloR, haloAlpha: haloA, haloY: sz * 0.18)
                 c.restoreGState()
             }
         case .plush:

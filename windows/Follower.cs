@@ -25,6 +25,8 @@ sealed class Follower
     public bool allowSleep = true;
     public bool perch = false;
     public P2 perchPoint = new P2(600, -400);
+    public bool musicCheer = true;
+    public MusicState music = MusicState.Idle;
     public Plaything toy = Plaything.none;      // what it plays with when nothing happens
     public string packPropWanted;
     public double calm; double playFrom = 12, playFor = 15;   // calm: no mouse and no keyboard
@@ -136,7 +138,7 @@ sealed class Follower
                 wanted = IsPack ? (cos(wanted) <= 0 ? -1.9f : -1.24f) : (cos(wanted) <= 0 ? -2.35f : -0.8f);
             ex = ey = err = 0;
         }
-        if (IsPack && act == Act.meow && !anim.finished) wanted = -PI / 2f;
+        if (IsPack && ((act == Act.meow && !anim.finished) || (act == Act.play && anim.musicCheering))) wanted = -PI / 2f;
         bool locked = (act == Act.fall || act == Act.purr) && !anim.finished;
         if (!locked)
         {
@@ -165,6 +167,11 @@ sealed class Follower
         double push = (unit - velocity) * (1 - Math.Exp(-9 * dt)); velocity += push;
         anim.push = clamp((float)(push / dt) / 2200, -1, 1);
 
+        bool wantMusic = musicCheer && music.Active && (perch || (idle > 1.5 && !typed));
+        anim.musicEnergy = music.Energy;
+        anim.beatPulse = music.BeatPulse;
+        anim.beatSpeed = music.BeatSpeed;
+
         // Pick the move, most urgent first.
         anim.held = leftHeld || rightHeld || otherHeld;
         if (leftClicks > 0) downAt = m.p;
@@ -172,7 +179,8 @@ sealed class Follower
         if (dragging || rightClicks > 0 || otherClicks > 0 || scroll != 0 || typed) tapAt = null;
         scrollIdle = scroll != 0 ? 0 : scrollIdle + dt;
         bool moving = unit > 26 || err > 9 * k;
-        void Hit(Act a) { anim.play(a, true); cue = a; }
+        void StopMusicCheer() { if (anim.musicCheering) anim.musicCheering = false; }
+        void Hit(Act a) { StopMusicCheer(); anim.play(a, true); cue = a; }
         if (shake is Act s)
         {
             if (s == Act.fall) { anim.heading = cos(anim.heading) <= 0 ? -2.75f : -0.4f; wanted = anim.heading; }
@@ -194,29 +202,40 @@ sealed class Follower
         }
         else if (rightClicks > 0) Hit(Act.rightPaw);
         else if (otherClicks > 0) Hit(Act.bothPaws);
-        else if (dragging && !perch) anim.play(Act.drag);
+        else if (dragging && !perch) { StopMusicCheer(); anim.play(Act.drag); }
         else if (!IsPack && m.volume is float v)
         {
             anim.loudness = v; bool again = act == Act.meow; Hit(Act.meow);
             if (again) anim.step(0.13f);        // already talking: skip the pop-in
         }
         else if (anim.Duration != null && !anim.finished && !(moving && (act == Act.stretch || act == Act.wake) && gap > 70 * k)) { }
-        else if (scrollIdle < 0.32 && (Math.Abs(scroll) > 0 || act == Act.roll)) { if (act != Act.roll) cue = Act.roll; anim.play(Act.roll); }
+        else if (scrollIdle < 0.32 && (Math.Abs(scroll) > 0 || act == Act.roll)) { StopMusicCheer(); if (act != Act.roll) cue = Act.roll; anim.play(Act.roll); }
         else if (moving)
         {
+            StopMusicCheer();
             if (act == Act.sleep && anim.t > 3 && gap < 90 * k) anim.play(Act.wake);
             else anim.play(unit > (act == Act.run ? 190 : 260) ? Act.run : Act.walk);
         }
-        else if (busy) anim.play(Act.loading);
-        else if (act == Act.sleep && idle < 0.1) anim.play(Act.wake);
-        else if (idle > (toy == Plaything.none ? 40 : 80) && allowSleep) anim.play(Act.sleep);
+        else if (busy) { StopMusicCheer(); anim.play(Act.loading); }
+        else if (act == Act.sleep && idle < 0.1) { StopMusicCheer(); anim.play(Act.wake); }
+        else if (wantMusic)
+        {
+            if (!anim.musicCheering || anim.act != Act.play)
+            {
+                anim.musicCheering = true;
+                anim.play(Act.play, true);
+            }
+        }
+        else if (idle > (toy == Plaything.none ? 40 : 80) && allowSleep) { StopMusicCheer(); anim.play(Act.sleep); }
         else if (toy != Plaything.none && calm > playFrom)
         {
+            bool wasMusic = anim.musicCheering;
+            StopMusicCheer();
             anim.toys = toy;
-            if (calm < playFrom + playFor) anim.play(Act.play); else { playFrom = calm + random(8, 14); playFor = random(14, 20); anim.play(Act.sit); }
+            if (calm < playFrom + playFor) anim.play(Act.play, wasMusic); else { playFrom = calm + random(8, 14); playFor = random(14, 20); anim.play(Act.sit); }
         }
-        else if (idle > 6) { if (idle > nextStretch) { nextStretch = idle + random(14, 24); anim.play(Act.stretch, true); } else anim.play(Act.sit); }
-        else anim.play(Act.idle);
+        else if (idle > 6) { StopMusicCheer(); if (idle > nextStretch) { nextStretch = idle + random(14, 24); anim.play(Act.stretch, true); } else anim.play(Act.sit); }
+        else { StopMusicCheer(); anim.play(Act.idle); }
 
         anim.gait = anim.act == Act.run ? (float)Math.Min(3.4, Math.Max(2, unit / 120)) : (float)Math.Min(2.6, Math.Max(1.1, unit / 55));
         if (scroll != 0) anim.rollSpeed = clamp((float)Math.Abs(scroll) * 1.1f + 4, 4, 16) * (scroll > 0 ? -1 : 1);

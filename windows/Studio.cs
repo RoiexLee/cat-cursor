@@ -474,6 +474,7 @@ sealed class Studio : Window
         void Line() => side.Children.Add(new Border { Height = 1, Background = Toy.B("000000", 0.1), Margin = new Thickness(0, 4, 0, 12) });
         Level(L("cursor.size"), "size", 36, 150, () => c.size, v => c.size = v); Level(L("cursor.opacity"), "opacity", 0.3, 1, () => c.opacity, v => c.opacity = v); Line(); ToyTiles(); Line();
         Check(L("cursor.perch"), () => c.perch, v => { c.perch = v; hideArr.IsEnabled = !v; dot.IsEnabled = !v && c.hidePointer; hideTyp.IsEnabled = !v; model.SaveSoon(); });
+        Check(L("cursor.music"), () => c.musicCheer, v => { c.musicCheer = v; model.SaveSoon(); });
         hideArr = Check(L("cursor.hideArrow"), () => c.hidePointer, v => { c.hidePointer = v; dot.IsEnabled = !c.perch && v; model.SaveSoon(); }); hideArr.IsEnabled = !c.perch;
         dot = Check(L("cursor.dot"), () => c.showDot, v => { c.showDot = v; model.SaveSoon(); }); dot.IsEnabled = !c.perch && c.hidePointer;
         hideTyp = Check(L("cursor.typing"), () => c.hideTyping, v => { c.hideTyping = v; model.SaveSoon(); }); hideTyp.IsEnabled = !c.perch;

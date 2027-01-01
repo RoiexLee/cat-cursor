@@ -242,6 +242,7 @@ static class Toys
             DrawPackProp(g, a, s, pack, prop);
             return;
         }
+        if (a.musicCheering) return;
         var sp = a.toy.At(a.toyTime); float h = a.heading, k = a.toyShow;
         PointF On(V3 v) => new PointF(120 + v.x * cos(h) - v.y * sin(h), 58 + (v.x * sin(h) + v.y * cos(h)) * 0.42f + v.z * 0.9075f);
         PointF p = On(sp.p), low = On(new V3(sp.p.x, sp.p.y, 0)); float far = max(0.4f, 1 - sp.p.z / 90), w = a.toy == Plaything.fish ? 26 : 19;
@@ -279,19 +280,22 @@ static class Toys
             case PackPropKind.cheer:
             {
                 // Dual glowing lightsticks waved in rhythm beside both hands (clear of face/cheeks)
-                float beat = 7.2f * t, w = sin(beat), hop = abs(w) * 7f;
+                float beat = a.musicCheering ? a.musicPhase : 7.2f * t;
+                float pulse = a.musicCheering ? a.beatPulse : 0f;
+                float w = sin(beat), hop = abs(w) * 7f + pulse * 5f;
                 float zBase = style != null && style.IsPack ? 69f : 46f;
-                float sz = 35f * prop.Scale;
-                float haloA = 0.34f + 0.18f * abs(w);
+                float sz = 35f * prop.Scale * (1f + 0.06f * pulse);
+                float haloA = clamp01(0.32f + 0.18f * abs(w) + 0.34f * pulse);
+                float haloR = sz * (0.65f + 0.28f * pulse);
                 foreach (float side in new[] { 1f, -1f })
                 {
                     var p = On(new V3(22f, side * 30f, zBase + hop));
-                    float ang = (side * 0.36f + 0.42f * w) * 57.29578f;
+                    float ang = (side * 0.36f + (0.42f + 0.1f * pulse) * w) * 57.29578f;
                     var st = g.Save();
                     g.TranslateTransform(p.X, p.Y);
                     g.ScaleTransform(k, k);
                     g.RotateTransform(ang);
-                    DrawPropSprite(g, imgPath, glowPath, tintHex, prop.TintByCharacter, sz, sz * 0.65f, haloA, sz * 0.18f);
+                    DrawPropSprite(g, imgPath, glowPath, tintHex, prop.TintByCharacter, sz, haloR, haloA, sz * 0.18f);
                     g.Restore(st);
                 }
                 break;

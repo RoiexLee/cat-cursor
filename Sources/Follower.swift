@@ -18,6 +18,8 @@ final class Follower {
     var allowSleep = true
     var perch = false
     var perchPoint = CGPoint(x: 600, y: 80)
+    var musicCheer = true
+    var music = MusicState.idle
     var toy = Plaything.none              // what it plays with when nothing happens
     var packPropWanted: String? = nil
     private(set) var shrink: CGFloat = 1
@@ -133,7 +135,7 @@ final class Follower {
                 if isPack { wanted = cos(wanted) <= 0 ? -1.9 : -1.24 }
             }
         }
-        if isPack && act == .meow && !anim.finished { wanted = -.pi / 2 }
+        if isPack && ((act == .meow && !anim.finished) || (act == .play && anim.musicCheering)) { wanted = -.pi / 2 }
         let locked = (act == .fall || act == .purr) && !anim.finished
         if !locked {
             var turn = wrapAngle(wanted - anim.heading)
@@ -160,6 +162,11 @@ final class Follower {
         let push = (Double(unit) - velocity) * (1 - exp(-9 * dt)); velocity += push
         anim.push = max(-1, min(1, Float(push / dt) / 2200))
 
+        let wantMusic = musicCheer && music.active && (perch || (idle > 1.5 && !typed))
+        anim.musicEnergy = music.energy
+        anim.beatPulse = music.beatPulse
+        anim.beatSpeed = music.beatSpeed
+
         // Pick the move, most urgent first.
         anim.held = leftHeld || rightHeld || otherHeld
         if leftClicks > 0 { downAt = m.p }
@@ -167,11 +174,14 @@ final class Follower {
         if dragging || rightClicks > 0 || otherClicks > 0 || scroll != 0 || typed { tapAt = nil }
         scrollIdle = scroll != 0 ? 0 : scrollIdle + dt
         let moving = unit > 26 || err > 9 * k
+        func stopMusicCheer() { if anim.musicCheering { anim.musicCheering = false } }
         if let s = shake {
+            stopMusicCheer()
             if s == .fall { anim.heading = cos(anim.heading) <= 0 ? -2.75 : -0.4; wanted = anim.heading }
             anim.play(s, restart: true); cue = s
         }
         else if leftClicks > 0 {
+            stopMusicCheer()
             var action = Act.leftPaw
             if isPack, let pack {
                 if let lastTap = tapAt, clock - lastTap.t <= NSEvent.doubleClickInterval,
@@ -182,30 +192,40 @@ final class Follower {
             } else { tapAt = nil }
             anim.play(action, restart: true); cue = action
         }
-        else if rightClicks > 0 { anim.play(.rightPaw, restart: true); cue = .rightPaw }
-        else if otherClicks > 0 { anim.play(.bothPaws, restart: true); cue = .bothPaws }
-        else if dragging && !perch { anim.play(.drag) }
+        else if rightClicks > 0 { stopMusicCheer(); anim.play(.rightPaw, restart: true); cue = .rightPaw }
+        else if otherClicks > 0 { stopMusicCheer(); anim.play(.bothPaws, restart: true); cue = .bothPaws }
+        else if dragging && !perch { stopMusicCheer(); anim.play(.drag) }
         else if !isPack, let v = m.volume {
+            stopMusicCheer()
             anim.loudness = v
             let again = act == .meow
             anim.play(.meow, restart: true); cue = .meow
             if again { anim.step(0.13) }          // already talking: skip the pop-in
         }
         else if anim.duration != nil, !anim.finished, !(moving && (act == .stretch || act == .wake) && gap > 70 * k) { }
-        else if scrollIdle < 0.32, abs(scroll) > 0 || act == .roll { if act != .roll { cue = .roll }; anim.play(.roll) }
+        else if scrollIdle < 0.32, abs(scroll) > 0 || act == .roll { stopMusicCheer(); if act != .roll { cue = .roll }; anim.play(.roll) }
         else if moving {
+            stopMusicCheer()
             if act == .sleep, anim.t > 3, gap < 90 * k { anim.play(.wake) }
             else { anim.play(unit > (act == .run ? 190 : 260) ? .run : .walk) }
         }
-        else if busy { anim.play(.loading) }
-        else if act == .sleep, idle < 0.1 { anim.play(.wake) }
-        else if idle > (toy == .none ? 40 : 80), allowSleep { anim.play(.sleep) }
-        else if toy != .none, calm > playFrom {
-            anim.toys = toy
-            if calm < playFrom + playFor { anim.play(.play) } else { playFrom = calm + .random(in: 8...14); playFor = .random(in: 14...20); anim.play(.sit) }
+        else if busy { stopMusicCheer(); anim.play(.loading) }
+        else if act == .sleep, idle < 0.1 { stopMusicCheer(); anim.play(.wake) }
+        else if wantMusic {
+            if !anim.musicCheering || anim.act != .play {
+                anim.musicCheering = true
+                anim.play(.play, restart: true)
+            }
         }
-        else if idle > 6 { if idle > nextStretch { nextStretch = idle + .random(in: 14...24); anim.play(.stretch, restart: true) } else { anim.play(.sit) } }
-        else { anim.play(.idle) }
+        else if idle > (toy == .none ? 40 : 80), allowSleep { stopMusicCheer(); anim.play(.sleep) }
+        else if toy != .none, calm > playFrom {
+            let wasMusic = anim.musicCheering
+            stopMusicCheer()
+            anim.toys = toy
+            if calm < playFrom + playFor { anim.play(.play, restart: wasMusic) } else { playFrom = calm + .random(in: 8...14); playFor = .random(in: 14...20); anim.play(.sit) }
+        }
+        else if idle > 6 { stopMusicCheer(); if idle > nextStretch { nextStretch = idle + .random(in: 14...24); anim.play(.stretch, restart: true) } else { anim.play(.sit) } }
+        else { stopMusicCheer(); anim.play(.idle) }
 
         anim.gait = anim.act == .run ? Float(min(3.4, max(2, unit / 120))) : Float(min(2.6, max(1.1, unit / 55)))
         if scroll != 0 { anim.rollSpeed = max(4, min(16, Float(abs(scroll)) * 1.1 + 4)) * (scroll > 0 ? -1 : 1) }

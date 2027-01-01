@@ -164,6 +164,7 @@ sealed class Tray : NativeWindow, IDisposable
         }
         l.Add(packMenu);
         Add(Lang.L("menu.perch"), () => { model.set.perch = !model.set.perch; model.SaveSoon(); }, model.set.perch, ok: model.set.enabled);
+        Add(Lang.L("menu.music"), () => { model.set.musicCheer = !model.set.musicCheer; model.SaveSoon(); }, model.set.musicCheer, ok: model.set.enabled);
         Add(Lang.L(overlay.HasYarn ? "menu.yarnAway" : "menu.yarnThrow"), overlay.ToggleYarn, ok: model.set.enabled);
         if (model.Current.IsPack && model.Pack != null)
             Add(Lang.L("pack.voice"), () => { model.VoiceEnabled = !model.VoiceEnabled; model.Sound(Act.meow); }, model.VoiceEnabled);

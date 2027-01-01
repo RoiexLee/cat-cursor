@@ -115,7 +115,7 @@ enum SelfTest {
                 try? FileManager.default.removeItem(at: Lang.folder); m.language = ""
                 check("yarn is the first design", m.look == .yarn); m.look = .parts; check("the chosen design is remembered", Model().look == .parts); m.look = .yarn
                 var gone = 0; let bar = NSStatusBar.system.statusItem(withLength: 24); var p: MenuPanel? = bar.button.map { MenuPanel(CatMenu(model: m, yarnOut: false, throwYarn: {}, customize: {}, quit: {}), under: $0) { gone += 1 } }
-                let z = p?.frame.size ?? .zero; check("the menu has a size and can take keys", z.width == 336 && z.height > 400 && z.height < 620 && p?.canBecomeKey == true, "\(z)")
+                let z = p?.frame.size ?? .zero; check("the menu has a size and can take keys", z.width == 336 && z.height > 400 && z.height < 660 && p?.canBecomeKey == true, "\(z)")
                 p?.close(); p?.close(); check("the menu closes once", gone == 1, "\(gone)"); p = nil; NSStatusBar.system.removeStatusItem(bar)
             }
             Lang.use("en")
@@ -133,6 +133,28 @@ enum SelfTest {
             go(45) { _, _ in at(500, 500) }; check("\(s.name): nothing left while asleep", p.empty)
             _ = trail
         }
+        // Music cheer tracker & perch mode
+        let mt = MusicTracker()
+        for _ in 0..<30 { mt.step(dt: 1 / 60, peak: 0.7, selfAudio: false) }
+        let pingIgnored = !mt.current.active
+        mt.reset()
+        for _ in 0..<120 { mt.step(dt: 1 / 60, peak: 0.8, selfAudio: true) }
+        let selfIgnored = !mt.current.active
+        mt.reset()
+        for _ in 0..<150 { mt.stepRunning(dt: 1 / 60, running: true, selfAudio: false) }
+        let musicOn = mt.current.active
+        let mf = Follower(); mf.size = 0.72; mf.perch = true; mf.perchPoint = CGPoint(x: 800, y: 100); mf.toy = .none; mf.musicCheer = true; mf.music = mt.current
+        mf.jump(to: CGPoint(x: 800, y: 100))
+        _ = run(0.3, mf) { _, _ in at(100, 500) }
+        let cheersWhenMusic = mf.anim.act == .play && mf.anim.musicCheering
+        for _ in 0..<150 { mt.stepRunning(dt: 1 / 60, running: false, selfAudio: false) }
+        let musicOff = !mt.current.active
+        mf.music = mt.current
+        _ = run(0.2, mf) { _, _ in at(100, 500) }
+        let stopsCheering = !mf.anim.musicCheering && mf.anim.act != .play
+        check("music cheer tracker and perch integration", pingIgnored && selfIgnored && musicOn && cheersWhenMusic && musicOff && stopsCheering,
+              "ping=\(pingIgnored) self=\(selfIgnored) on=\(musicOn) cheer=\(cheersWhenMusic) off=\(musicOff) stop=\(stopsCheering)")
+
         return ok
     }
 

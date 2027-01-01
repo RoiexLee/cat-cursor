@@ -22,7 +22,7 @@ static class Effects
     }
     static readonly System.Collections.Generic.Dictionary<string, FontFamily> fonts = new System.Collections.Generic.Dictionary<string, FontFamily>();
 
-    public static bool Active(Animator a) => a.toyShow > 0.02f || a.act == Act.leftPaw || a.act == Act.rightPaw || a.act == Act.bothPaws || a.act == Act.sleep || a.act == Act.meow || a.act == Act.purr || a.act == Act.fall;
+    public static bool Active(Animator a) => a.toyShow > 0.02f || (a.act == Act.play && a.musicCheering) || a.act == Act.leftPaw || a.act == Act.rightPaw || a.act == Act.bothPaws || a.act == Act.sleep || a.act == Act.meow || a.act == Act.purr || a.act == Act.fall;
 
     /// Sets up `g` so that canvas units, y up, land on the picture.
     public static void Setup(Graphics g, int h, float scale, float ox = 0, float oy = 0)
@@ -39,6 +39,21 @@ static class Effects
     {
         float t = a.t, hx = f.head.x, hy = f.head.y, top = f.earTop.y; var accent = Style.Rgb(s.accent);
         if (a.toyShow > 0.02f) Toys.Draw(g, a, s, pack);
+        if (a.act == Act.play && a.musicCheering)
+        {
+            var noteCol = s.IsPack && pack != null && pack.ById.TryGetValue(s.CharacterId, out var ch) ? Style.Rgb(ch.Color) : accent;
+            float pop = 1f + 0.18f * a.beatPulse;
+            for (int i = 0; i < 3; i++)
+            {
+                float k = M.frac(a.time * 0.52f + i / 3f);
+                float alpha = Math.Min(1f, k * 5f) * (1f - k * k);
+                if (alpha <= 0.02f) continue;
+                float side = i % 2 == 0 ? 1f : -1f;
+                float nx = hx + side * (22f + i * 5f) + Sin(k * 7f + i) * 4f;
+                float ny = Math.Min(Rig.CanvasH - 12f, top - 2f + 38f * k);
+                MusicNote(g, nx, ny, (4.8f + (i % 2) * 1.1f) * pop, i == 1, Fade(noteCol, alpha), Fade(White, alpha));
+            }
+        }
         switch (a.act)
         {
             case Act.leftPaw: case Act.rightPaw: case Act.bothPaws:
@@ -180,5 +195,45 @@ static class Effects
             p.AddPolygon(Enumerable.Range(0, 10).Select(i => { double q = i / 10.0 * 2 * Math.PI + Math.PI / 2; float k = i % 2 == 0 ? r : r * 0.48f; return new PointF(x + Cos(q) * k, y + Sin(q) * k); }).ToArray());
             Shape(g, p, c, halo);
         }
+    }
+    /// Vector eighth-note or beamed pair (font-independent so it renders identically across OSes).
+    static void MusicNote(Graphics g, float x, float y, float r, bool beamed, Color c, Color halo)
+    {
+        var st = g.Save();
+        g.TranslateTransform(x, y);
+        g.RotateTransform(beamed ? -8f : 10f);
+        using (var p = new GraphicsPath())
+        {
+            if (beamed)
+            {
+                p.AddEllipse(-r * 1.05f, -r * 0.85f, r * 0.95f, r * 0.72f);
+                p.AddEllipse(r * 0.25f, -r * 0.65f, r * 0.95f, r * 0.72f);
+                using (var hp = Round(halo, 3.6f)) using (var sp = Round(c, 1.8f))
+                {
+                    g.DrawPath(hp, p);
+                    g.DrawLine(hp, -r * 0.16f, -r * 0.5f, -r * 0.16f, r * 1.1f);
+                    g.DrawLine(hp, r * 1.14f, -r * 0.3f, r * 1.14f, r * 1.3f);
+                    g.DrawLine(hp, -r * 0.16f, r * 1.1f, r * 1.14f, r * 1.3f);
+                    using (var b = new SolidBrush(c)) g.FillPath(b, p);
+                    g.DrawLine(sp, -r * 0.16f, -r * 0.5f, -r * 0.16f, r * 1.1f);
+                    g.DrawLine(sp, r * 1.14f, -r * 0.3f, r * 1.14f, r * 1.3f);
+                    using (var beam = Round(c, 2.5f)) g.DrawLine(beam, -r * 0.16f, r * 1.1f, r * 1.14f, r * 1.3f);
+                }
+            }
+            else
+            {
+                p.AddEllipse(-r * 0.75f, -r * 0.75f, r * 1.05f, r * 0.8f);
+                using (var hp = Round(halo, 3.6f)) using (var sp = Round(c, 1.8f))
+                {
+                    g.DrawPath(hp, p);
+                    g.DrawLine(hp, r * 0.22f, -r * 0.35f, r * 0.22f, r * 1.25f);
+                    g.DrawBezier(hp, r * 0.22f, r * 1.25f, r * 0.95f, r * 1.05f, r * 1.05f, r * 0.55f, r * 0.65f, r * 0.35f);
+                    using (var b = new SolidBrush(c)) g.FillPath(b, p);
+                    g.DrawLine(sp, r * 0.22f, -r * 0.35f, r * 0.22f, r * 1.25f);
+                    g.DrawBezier(sp, r * 0.22f, r * 1.25f, r * 0.95f, r * 1.05f, r * 1.05f, r * 0.55f, r * 0.65f, r * 0.35f);
+                }
+            }
+        }
+        g.Restore(st);
     }
 }

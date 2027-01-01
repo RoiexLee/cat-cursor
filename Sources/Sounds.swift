@@ -16,16 +16,32 @@ final class Sounds {
     }
 
     private let queue = DispatchQueue(label: "sounds", qos: .userInteractive)   // waking the speakers must never stall the cat
+    private let stateLock = NSLock()
+    private var selfAudioUntil: TimeInterval = 0
     private var players: [String: [AVAudioPlayer]] = [:]
     private var voicePlayer: AVAudioPlayer?
     private var voiceOwner: ObjectIdentifier?
 
+    var isSelfAudioActive: Bool {
+        stateLock.lock(); defer { stateLock.unlock() }
+        return ProcessInfo.processInfo.systemUptime < selfAudioUntil
+    }
+
+    private func markSelfAudio(_ seconds: TimeInterval) {
+        let target = ProcessInfo.processInfo.systemUptime + seconds
+        stateLock.lock()
+        if target > selfAudioUntil { selfAudioUntil = target }
+        stateLock.unlock()
+    }
+
     func play(_ a: Act, _ animal: Animal, volume: Double) {
         guard let n = Self.name(a, animal) else { return }
+        markSelfAudio(0.6)
         queue.async { _ = self.start(n, Float(volume)) }
     }
     /// Plays an external character-pack voice recording (.wav or .m4a), interrupting any previous voice clip.
     func playVoice(_ url: URL, volume: Double, owner: ObjectIdentifier? = nil) {
+        markSelfAudio(0.8)
         queue.async {
             self.voicePlayer?.stop()
             self.voicePlayer = nil
@@ -35,6 +51,7 @@ final class Sounds {
             if player.play() {
                 self.voicePlayer = player
                 self.voiceOwner = owner
+                self.markSelfAudio(player.duration + 0.35)
             }
         }
     }
@@ -44,6 +61,10 @@ final class Sounds {
             self.voicePlayer?.stop()
             self.voicePlayer = nil
             self.voiceOwner = nil
+            let cap = ProcessInfo.processInfo.systemUptime + 0.25
+            self.stateLock.lock()
+            if self.selfAudioUntil > cap { self.selfAudioUntil = cap }
+            self.stateLock.unlock()
         }
     }
     /// For the tests: loads and plays every sound silently, and returns the ones that failed.

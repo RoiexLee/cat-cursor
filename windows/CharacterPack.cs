@@ -249,6 +249,7 @@ sealed class CharacterPack
 
     public PackProp FindProp(string id) => !string.IsNullOrEmpty(id) && PropsById.TryGetValue(id, out var p) ? p : null;
     public PackProp DefaultBallProp() => Props.FirstOrDefault(p => p.Kind == PackPropKind.ball);
+    public PackProp DefaultCheerProp() => Props.FirstOrDefault(p => p.Kind == PackPropKind.cheer);
 
     public string PropImagePath(PackProp prop, int characterId)
     {

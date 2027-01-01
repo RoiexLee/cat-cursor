@@ -98,10 +98,16 @@ final class Animator {
     var packPropWanted: String? = nil
     private(set) var activePackProp: String? = nil
     weak var activePack: CharacterPack? = nil
+    var musicCheering = false
+    var musicEnergy: Float = 0, beatPulse: Float = 0, beatSpeed: Float = 7.0, musicPhase: Float = 0
     private(set) var toy = Plaything.yarn, toyTime: Float = 0, toyShow: Float = 0      // the toy in use; it pops in, and shrinks away when play stops
 
     func pickToy(_ pack: CharacterPack? = nil) {
         let p = pack ?? activePack
+        if musicCheering {
+            if let cheer = p?.defaultCheerProp { activePackProp = cheer.id; toy = .yarn; return }
+            activePackProp = nil; toy = .yarn; return
+        }
         if let wanted = packPropWanted, !wanted.isEmpty {
             if let p, p.findProp(wanted) != nil { activePackProp = wanted; toy = .yarn; return }
             activePackProp = nil; toy = .yarn; return
@@ -136,10 +142,11 @@ final class Animator {
         if a == .roll { rollAngle = 0 }
     }
     func snap() { pose = target(); motion = Pose.still }
-    func seek(_ x: Float) { t = x; toyTime = x; toyShow = act == .play ? 1 : 0; time = x; phase = x * gait; rollAngle = x * rollSpeed; wind = act == .run ? 1 : act == .walk ? 0.45 : 0; snap() }
+    func seek(_ x: Float) { t = x; toyTime = x; toyShow = act == .play ? 1 : 0; time = x; phase = x * gait; musicPhase = x * (musicCheering ? beatSpeed : 7.2); rollAngle = x * rollSpeed; wind = act == .run ? 1 : act == .walk ? 0.45 : 0; snap() }
 
     func step(_ dt: Float) {
         time += dt
+        musicPhase += (musicCheering ? beatSpeed : 7.2) * dt
         wind += ((act == .run ? 1 : act == .walk || act == .drag ? 0.45 : act == .fall ? 0.7 : 0) - wind) * (1 - exp(-7 * dt))
         let d = duration
         // While the button is held, freeze the tap at the moment of contact.
@@ -174,7 +181,7 @@ final class Animator {
         switch act {
         case .sleep: return t > 0.8 ? .closed : .open
         case .purr, .meow: return .happy
-        case .play: return toy.happy(t) ? .happy : .open
+        case .play: return (musicCheering || toy.happy(t)) ? .happy : .open
         case .fall: return .dizzy
         case .wake: return t < 0.55 ? .closed : .open
         case .stretch: return t > 0.35 && t < 0.95 ? .closed : .open
@@ -208,7 +215,21 @@ final class Animator {
         case .walk: walk(&p)
         case .run: run(&p)
         case .sit: sit(&p)
-        case .play: toy.pose(&p, t)
+        case .play:
+            if musicCheering && (activePackProp?.isEmpty ?? true) {
+                sit(&p)
+                let w = sin(musicPhase), bounce = abs(w) * 3.5 + beatPulse * 4.5
+                p.lift = bounce
+                p.squash = beatPulse * 0.09 - 0.03 * abs(w)
+                p.headRoll = 0.2 * w
+                p.headYaw = 0.14 * cos(musicPhase * 0.5)
+                p.head.z += 2 * beatPulse
+                p.fl = V3(18, 7, 10 + max(0, w) * 12)
+                p.fr = V3(18, -7, 10 + max(0, -w) * 12)
+                p.tailSide = 0.75 * w
+            } else {
+                toy.pose(&p, t)
+            }
         case .loading:
             sit(&p)
             p.headRoll = sin(time * 2.6) * 0.2; p.head.y = -sin(time * 2.6) * 2.5

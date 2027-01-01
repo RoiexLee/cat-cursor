@@ -316,6 +316,7 @@ struct CatMenu: View {
                     }.buttonStyle(.plain).disabled(!model.enabled).opacity(model.enabled ? 1 : 0.45)
                     PlaySlider(label: L("cursor.size"), part: .size, look: look, style: s, range: 36...150, value: $model.size)
                     Toggle(isOn: $model.perch) { Text(L("menu.perch")).font(.system(size: 12.5, weight: .semibold)) }.toggleStyle(PlayToggle(look: look, style: s))
+                    Toggle(isOn: $model.musicCheer) { Text(L("menu.music")).font(.system(size: 12.5, weight: .semibold)) }.toggleStyle(PlayToggle(look: look, style: s))
                     if s.isPack && model.pack != nil {
                         Toggle(isOn: Binding(get: { model.voiceEnabled }, set: { model.voiceEnabled = $0; if $0 { model.sound(.meow) } })) { Text(L("pack.voice")).font(.system(size: 12.5, weight: .semibold)) }.toggleStyle(PlayToggle(look: look, style: s))
                     } else {

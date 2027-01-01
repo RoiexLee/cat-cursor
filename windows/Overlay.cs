@@ -75,9 +75,9 @@ sealed class Overlay
     void Loop()
     {
         Native.timeBeginPeriod(1);
-        using (var win = new Layer(false)) using (var ears = new Ears()) using (var packState = new PackViewState())
+        using (var win = new Layer(false)) using (var ears = new Ears()) using (var packState = new PackViewState()) using (var audioMeter = new SystemAudioMeter())
         {
-            yarn = new Yarn(); follower = new Follower();
+            yarn = new Yarn(); follower = new Follower(); var musicTracker = new MusicTracker();
             Native.GetCursorPos(out var at); double S = Native.Scale(at), before = 0, slow = 1, raise = 0, fade = 1, scripted = 0;
             follower.jump(new P2(at.x / S + 60, -at.y / S + 30)); win.Canvas(8, 8).Clear(); win.Present(at.x, at.y, 0); win.Show(true);
             float? volume = SystemVolume.Read(), said = null; bool busy = false, menu = false, typing = false, away = false, swapped = false, deaf = false; uint lastInput = 0; string pointer = "";
@@ -120,6 +120,14 @@ sealed class Overlay
                 follower.toy = Toys.Read(model.set.toy);
                 follower.packPropWanted = Toys.ReadPackPropId(model.set.toy);
                 follower.perch = model.set.perch;
+                follower.musicCheer = model.set.musicCheer;
+                if (script == null && model.set.musicCheer && !away)
+                    follower.music = musicTracker.Step((float)dt, audioMeter.ReadPeak(dt), Sounds.IsSelfAudioActive);
+                else
+                {
+                    musicTracker.Reset();
+                    follower.music = MusicState.Idle;
+                }
                 if (model.set.perch)
                 {
                     var mi = new Native.MONITORINFO { size = 40 };

@@ -3,7 +3,7 @@ import AppKit
 /// Hand-drawn extras around the character: speech bubble, Zzz, hearts, stars, tap marks.
 enum Effects {
     static func active(_ a: Animator) -> Bool {
-        if a.toyShow > 0.02 { return true }
+        if a.toyShow > 0.02 || (a.act == .play && a.musicCheering) { return true }
         switch a.act {
         case .leftPaw, .rightPaw, .bothPaws, .sleep, .meow, .purr, .fall: return true
         default: return false
@@ -15,6 +15,20 @@ enum Effects {
         let accent = NSColor(hex: s.accent), white = NSColor(hex: "FAFAF7")
         c.setLineCap(.round); c.setLineJoin(.round)
         if a.toyShow > 0.02 { Plaything.draw(c, a, s, pack: pack) }
+        if a.act == .play && a.musicCheering {
+            let activePack = pack ?? CharacterPack.active
+            let noteCol = s.isPack ? (activePack?.byID[s.characterID].map { NSColor(hex: $0.color) } ?? accent) : accent
+            let pop = CGFloat(1 + 0.18 * a.beatPulse)
+            for i in 0..<3 {
+                let k = CGFloat(frac(a.time * 0.52 + Float(i) / 3))
+                let alpha = min(1, k * 5) * (1 - k * k)
+                guard alpha > 0.02 else { continue }
+                let side: CGFloat = i % 2 == 0 ? 1 : -1
+                let nx = head.x + side * (22 + CGFloat(i) * 5) + sin(k * 7 + CGFloat(i)) * 4
+                let ny = min(CGFloat(canvasH) - 12, top - 2 + 38 * k)
+                musicNote(c, CGPoint(x: nx, y: ny), (4.8 + CGFloat(i % 2) * 1.1) * pop, beamed: i == 1, color: noteCol.withAlphaComponent(alpha), halo: white.withAlphaComponent(alpha))
+            }
+        }
         switch a.act {
         case .leftPaw, .rightPaw, .bothPaws:
             let k = (t - 0.09) / 0.3
@@ -134,5 +148,35 @@ enum Effects {
         let p = CGMutablePath()
         for i in 0..<10 { let g = CGFloat(i) / 10 * 2 * .pi + .pi / 2, k = i % 2 == 0 ? r : r * 0.48, q = CGPoint(x: o.x + cos(g) * k, y: o.y + sin(g) * k); i == 0 ? p.move(to: q) : p.addLine(to: q) }
         p.closeSubpath(); shape(c, p, col, halo)
+    }
+    private static func musicNote(_ c: CGContext, _ o: CGPoint, _ r: CGFloat, beamed: Bool, color: NSColor, halo: NSColor) {
+        c.saveGState()
+        c.translateBy(x: o.x, y: o.y)
+        c.rotate(by: beamed ? -0.14 : 0.17)
+        let heads = CGMutablePath()
+        if beamed {
+            heads.addEllipse(in: CGRect(x: -r * 1.05, y: -r * 0.85, width: r * 0.95, height: r * 0.72))
+            heads.addEllipse(in: CGRect(x: r * 0.25, y: -r * 0.65, width: r * 0.95, height: r * 0.72))
+            let stems = CGMutablePath()
+            stems.move(to: CGPoint(x: -r * 0.16, y: -r * 0.5)); stems.addLine(to: CGPoint(x: -r * 0.16, y: r * 1.1))
+            stems.move(to: CGPoint(x: r * 1.14, y: -r * 0.3)); stems.addLine(to: CGPoint(x: r * 1.14, y: r * 1.3))
+            let beam = CGMutablePath()
+            beam.move(to: CGPoint(x: -r * 0.16, y: r * 1.1)); beam.addLine(to: CGPoint(x: r * 1.14, y: r * 1.3))
+            c.setStrokeColor(halo.cgColor); c.setLineWidth(3.6)
+            for p in [heads, stems, beam] { c.addPath(p); c.strokePath() }
+            c.setFillColor(color.cgColor); c.addPath(heads); c.fillPath()
+            c.setStrokeColor(color.cgColor); c.setLineWidth(1.8); c.addPath(stems); c.strokePath()
+            c.setLineWidth(2.5); c.addPath(beam); c.strokePath()
+        } else {
+            heads.addEllipse(in: CGRect(x: -r * 0.75, y: -r * 0.75, width: r * 1.05, height: r * 0.8))
+            let stem = CGMutablePath()
+            stem.move(to: CGPoint(x: r * 0.22, y: -r * 0.35)); stem.addLine(to: CGPoint(x: r * 0.22, y: r * 1.25))
+            stem.addCurve(to: CGPoint(x: r * 0.65, y: r * 0.35), control1: CGPoint(x: r * 0.95, y: r * 1.05), control2: CGPoint(x: r * 1.05, y: r * 0.55))
+            c.setStrokeColor(halo.cgColor); c.setLineWidth(3.6)
+            for p in [heads, stem] { c.addPath(p); c.strokePath() }
+            c.setFillColor(color.cgColor); c.addPath(heads); c.fillPath()
+            c.setStrokeColor(color.cgColor); c.setLineWidth(1.8); c.addPath(stem); c.strokePath()
+        }
+        c.restoreGState()
     }
 }

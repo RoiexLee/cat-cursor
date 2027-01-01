@@ -356,6 +356,7 @@ struct CursorSettings: View {
             Text(L("toy.note")).font(.system(size: 11.5)).foregroundStyle(.black.opacity(0.65)).fixedSize(horizontal: false, vertical: true)
             Divider()
             toggle("cursor.perch", $model.perch)
+            toggle("cursor.music", $model.musicCheer)
             toggle("cursor.hideArrow", $model.hidePointer).disabled(model.perch)
             toggle("cursor.dot", $model.showDot).disabled(model.perch || !model.hidePointer)
             toggle("cursor.typing", $model.hideTyping).disabled(model.perch)

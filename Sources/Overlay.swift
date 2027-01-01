@@ -58,6 +58,8 @@ final class Overlay: NSObject {
     private var link: CADisplayLink?, before: CFTimeInterval = 0, slow: Double = 0, tick = 0
     private var counts: [UInt32] = [0, 0, 0], keys: UInt32 = 0, typingHidden = false, fade: CGFloat = 1
     private var scroll: CGFloat = 0, monitors: [Any] = [], volume: Float?, volumeEvent: Float?, busyUntil: CFTimeInterval = 0, menuOpen = false, observers: [NSObjectProtocol] = []
+    private var audioRunning = false
+    private let musicTracker = MusicTracker()
     private var arrowSig = "", glyphSig = ""
     let yarn = Yarn(), power = PowerLayer()
     /// Self-test only: replaces the real mouse.
@@ -123,6 +125,7 @@ final class Overlay: NSObject {
     /// Things that only need checking a few times a second.
     private func slowPoll() {
         if let v = SystemVolume.read() { if let o = volume, abs(o - v) > 0.004 { volumeEvent = v }; volume = v }
+        audioRunning = model.musicCheer ? SystemAudioProbe.isOutputRunning() : false
         let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
         menuOpen = list.contains { ($0[kCGWindowLayer as String] as? Int) == 101 }
         // Only the arrow is replaced. Text, hand and resize pointers carry meaning, so show those as they are.
@@ -156,6 +159,13 @@ final class Overlay: NSObject {
         follower.size = k; follower.allowSleep = model.naps; follower.toy = model.toy
         follower.packPropWanted = model.packProp.isEmpty ? nil : model.packProp
         follower.perch = model.perch
+        follower.musicCheer = model.musicCheer
+        if script == nil && model.musicCheer {
+            follower.music = musicTracker.stepRunning(dt: Float(dt), running: audioRunning, selfAudio: Sounds.shared.isSelfAudioActive)
+        } else {
+            musicTracker.reset()
+            follower.music = .idle
+        }
         if model.perch {
             let work = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1280, height: 800)
             follower.perchPoint = CGPoint(x: work.minX + work.width * 0.86, y: work.minY + 6)

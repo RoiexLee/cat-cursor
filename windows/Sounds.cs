@@ -36,6 +36,21 @@ static class Sounds
     static readonly Dictionary<string, Wave> cache = new Dictionary<string, Wave>();
     static readonly Dictionary<string, DateTime> began = new Dictionary<string, DateTime>();
     static int playing;
+    static long selfAudioUntilTicks;
+    static volatile bool voiceActive;
+
+    static void MarkSelfAudio(double seconds)
+    {
+        long target = DateTime.UtcNow.AddSeconds(seconds).Ticks;
+        while (true)
+        {
+            long cur = Interlocked.Read(ref selfAudioUntilTicks);
+            if (cur >= target) return;
+            if (Interlocked.CompareExchange(ref selfAudioUntilTicks, target, cur) == cur) return;
+        }
+    }
+
+    public static bool IsSelfAudioActive => voiceActive || DateTime.UtcNow.Ticks < Interlocked.Read(ref selfAudioUntilTicks);
 
     static Wave Load(string n)
     {
@@ -64,6 +79,7 @@ static class Sounds
             if (!n.StartsWith("tap") && began.TryGetValue(n, out var t) && (DateTime.UtcNow - t).TotalSeconds < 0.45) return;
             if (playing >= 6) return;
             began[n] = DateTime.UtcNow; playing++;
+            MarkSelfAudio(0.6);
         }
         ThreadPool.QueueUserWorkItem(_ => { try { Out(n, volume); } finally { lock (began) playing--; } });      // waking the speakers must never stall the cat
     }
@@ -101,8 +117,8 @@ static class Sounds
             {
                 voiceDisp = Dispatcher.CurrentDispatcher;
                 voicePlayer = new MediaPlayer();
-                voicePlayer.MediaEnded += (o, e) => { voicePlayer.Stop(); voiceOwner = null; };
-                voicePlayer.MediaFailed += (o, e) => { voicePlayer.Close(); voiceOwner = null; };
+                voicePlayer.MediaEnded += (o, e) => { voicePlayer.Stop(); voiceOwner = null; voiceActive = false; MarkSelfAudio(0.35); };
+                voicePlayer.MediaFailed += (o, e) => { voicePlayer.Close(); voiceOwner = null; voiceActive = false; };
                 ready.Set();
                 Dispatcher.Run();
             }) { IsBackground = true, Name = "pack-voice" };
@@ -128,9 +144,11 @@ static class Sounds
                 voiceOwner = owner;
                 voicePlayer.Volume = v;
                 voicePlayer.Open(new Uri(filePath));
+                voiceActive = true;
+                MarkSelfAudio(0.8);
                 voicePlayer.Play();
             }
-            catch (Exception) { voiceOwner = null; }
+            catch (Exception) { voiceOwner = null; voiceActive = false; }
         }));
     }
 
@@ -144,6 +162,8 @@ static class Sounds
             if (owner != null && !ReferenceEquals(voiceOwner, owner)) return;
             try { voicePlayer.Stop(); voicePlayer.Close(); } catch (Exception) { }
             voiceOwner = null;
+            voiceActive = false;
+            MarkSelfAudio(0.25);
         }));
     }
 }

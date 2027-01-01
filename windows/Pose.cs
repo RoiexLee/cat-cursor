@@ -81,11 +81,21 @@ sealed class Animator
     public Plaything toys = Plaything.yarn, toy = Plaything.yarn;     // what it may play with, and the toy in use
     public string packPropWanted, activePackProp;
     public CharacterPack activePack;
+    public bool musicCheering;
+    public float musicEnergy, beatPulse, beatSpeed = 7.0f, musicPhase;
     public float toyTime, toyShow;      // it pops in, and shrinks away when play stops
 
     public void PickToy(CharacterPack pack = null)
     {
         var p = pack ?? activePack;
+        if (musicCheering)
+        {
+            var cheerProp = p?.DefaultCheerProp();
+            if (cheerProp != null) { activePackProp = cheerProp.Id; toy = Plaything.yarn; return; }
+            activePackProp = null;
+            toy = Plaything.yarn;
+            return;
+        }
         if (!string.IsNullOrEmpty(packPropWanted))
         {
             if (p != null && p.FindProp(packPropWanted) != null) { activePackProp = packPropWanted; toy = Plaything.yarn; return; }
@@ -121,11 +131,12 @@ sealed class Animator
         if (a == Act.roll) rollAngle = 0;
         if (a == Act.play) PickToy();
     }
-    public void seek(float x) { t = x; toyTime = x; toyShow = act == Act.play ? 1 : 0; time = x; phase = x * gait; rollAngle = x * rollSpeed; pose = target(); motion = default; }
+    public void seek(float x) { t = x; toyTime = x; toyShow = act == Act.play ? 1 : 0; time = x; phase = x * gait; musicPhase = x * (musicCheering ? beatSpeed : 7.2f); rollAngle = x * rollSpeed; pose = target(); motion = default; }
 
     public void step(float dt)
     {
         time += dt;
+        musicPhase += (musicCheering ? beatSpeed : 7.2f) * dt;
         float wantWind = act == Act.run ? 1f : act == Act.walk || act == Act.drag ? 0.45f : act == Act.fall ? 0.7f : 0f;
         wind += (wantWind - wind) * (1f - (float)Math.Exp(-7f * dt));
         // While the button is held, freeze the tap at the moment of contact.
@@ -164,7 +175,7 @@ sealed class Animator
                 case Act.sleep: return t > 0.8f ? EyeMode.closed : EyeMode.open;
                 case Act.purr: case Act.meow: return EyeMode.happy;
                 case Act.fall: return EyeMode.dizzy;
-                case Act.play: return toy.Happy(t) ? EyeMode.happy : EyeMode.open;
+                case Act.play: return (musicCheering || toy.Happy(t)) ? EyeMode.happy : EyeMode.open;
                 case Act.wake: return t < 0.55f ? EyeMode.closed : EyeMode.open;
                 case Act.stretch: return t > 0.35f && t < 0.95f ? EyeMode.closed : EyeMode.open;
                 default: return EyeMode.open;
@@ -192,7 +203,21 @@ sealed class Animator
         break; case Act.walk: walk(ref p);
         break; case Act.run: run(ref p);
         break; case Act.sit: sit(ref p);
-        break; case Act.play: toy.Pose(ref p, t);
+        break; case Act.play:
+            if (musicCheering && string.IsNullOrEmpty(activePackProp))
+            {
+                sit(ref p);
+                float w = sin(musicPhase), bounce = abs(w) * 3.5f + beatPulse * 4.5f;
+                p.lift = bounce;
+                p.squash = beatPulse * 0.09f - 0.03f * abs(w);
+                p.headRoll = 0.2f * w;
+                p.headYaw = 0.14f * cos(musicPhase * 0.5f);
+                p.head.z += 2f * beatPulse;
+                p.fl = new V3(18, 7, 10 + max(0f, w) * 12f);
+                p.fr = new V3(18, -7, 10 + max(0f, -w) * 12f);
+                p.tailSide = 0.75f * w;
+            }
+            else toy.Pose(ref p, t);
         break; case Act.loading:
             sit(ref p);
             p.headRoll = sin(time * 2.6f) * 0.2f; p.head.y = -sin(time * 2.6f) * 2.5f;

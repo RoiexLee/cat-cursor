@@ -84,8 +84,10 @@ final class PackMotion {
         let sitting: Float = act == .sleep || act == .sit ? 1 : act == .wake ? 1 - smooth(t / 0.65) : dizzy
         let sleeping = act == .sleep ? smooth(t * 1.7) : act == .wake ? 1 - smooth(t * 2) : 0
         let activeProp = act == .play ? pack.findProp(a.activePackProp) : nil
-        let cheeringProp = activeProp?.kind == .cheer
-        let skip = act == .play ? (cheeringProp ? abs(sin(7.2 * t)) * 1.15 : abs(sin(5.5 * t))) : 0
+        let cheeringProp = activeProp?.kind == .cheer || (act == .play && a.musicCheering)
+        let cheerBeat = a.musicCheering ? a.musicPhase : 7.2 * t
+        let pulse: Float = a.musicCheering ? a.beatPulse : 0
+        let skip = act == .play ? (cheeringProp ? abs(sin(cheerBeat)) * (1.08 + 0.35 * pulse) + 0.32 * pulse : abs(sin(5.5 * t))) : 0
         let jump = pop * (act == .rightPaw ? 0.08 : 0.125) + 0.07 * skip + 0.09 * cheer
         let bob = moving ? (track.height - 1) * 0.235 + (run ? 0.022 : 0) : breath * 0.005 - 0.007
         let root = V3(track.sway * 0.16 + (moving ? 0 : sway * 0.006), bob + jump - sitting * 0.164, 0)
@@ -96,7 +98,7 @@ final class PackMotion {
         let twist = moving ? 0.13 * sin(beat - 1.3) : 0.035 * sway
         target[1] = rx(lean + sleeping * 0.13 - stretch * 0.15) * ry(twist) * rz(bank)
         target[2] = rz(dizzy * 0.24 - 0.03 * sway + cheer * 0.16)
-        let tilt: Float = act == .loading ? 0.24 * sin(t * 3) : act == .purr ? 0.16 * sin(t * 6) : cheeringProp ? 0.14 * sin(7.2 * t) : 0.038 * sway
+        let tilt: Float = act == .loading ? 0.24 * sin(t * 3) : act == .purr ? 0.16 * sin(t * 6) : cheeringProp ? 0.15 * sin(cheerBeat) : 0.038 * sway
         let pitch = -0.1 - lean * 0.68 + 0.33 * sleeping - 0.085 * cheer + 0.10 * track.nod
         target[37] = rx(pitch + (moving ? 0.034 * sin(2 * beat) : 0.02 * breath)) *
             ry(track.turn * 0.28 - twist * 0.68 + 0.055 * sin(time * 1.2) - (moving ? 0.18 * cos(a.heading) : 0)) *
@@ -144,9 +146,9 @@ final class PackMotion {
                 if left { drop = 1.28; swing = 0.33; bend = 1.63; curl = 0.69 }
             case .play:
                 if cheeringProp {
-                    let wave = sin(7.2 * t)
-                    drop = 0.22 + side * 0.34 * wave
-                    swing = 0.72 + 0.18 * cos(7.2 * t)
+                    let wave = sin(cheerBeat)
+                    drop = 0.22 + side * (0.34 + 0.08 * pulse) * wave
+                    swing = 0.72 + 0.18 * cos(cheerBeat) + 0.12 * pulse
                     bend = 0.52
                     curl = 0.95
                 } else {
